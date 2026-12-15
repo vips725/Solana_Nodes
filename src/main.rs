@@ -44,7 +44,7 @@ async fn main() -> Result<()> {
     println!("Current vote accounts: {}", accounts.current.len());
     println!("Delinquent vote accounts: {}", accounts.delinquent.len());
 
-    // 3. Display delinquent validators
+    // Display delinquent validators
     println!("\n========== DELINQUENT VALIDATORS ==========");
 
     for validator in accounts.delinquent.iter().take(10) {
@@ -58,6 +58,46 @@ async fn main() -> Result<()> {
         println!("Commission: {}%", validator.commission);
         println!("Activated Stake: {:.2} SOL", stake_sol);
         println!("----------------------------------------");
+    }
+
+    // 3. Block production statistics
+    println!("\nFetching block production statistics...");
+
+    let production =
+        collectors::cluster::get_block_production(&rpc).await?;
+
+    println!("\n========== BLOCK PRODUCTION ==========");
+
+    println!("Evaluated at slot: {}", production.context.slot);
+
+    println!(
+        "Production range: {} - {}",
+        production.value.range.first_slot,
+        production.value.range.last_slot
+    );
+
+    println!(
+        "Validators with production data: {}",
+        production.value.by_identity.len()
+    );
+
+    for (identity, stats) in production.value.by_identity.iter().take(10) {
+        let assigned = stats[0];
+        let produced = stats[1];
+
+        let skipped = assigned.saturating_sub(produced);
+
+        let skip_rate = if assigned > 0 {
+            (skipped as f64 / assigned as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        println!("\nValidator: {}", identity);
+        println!("Leader slots assigned: {}", assigned);
+        println!("Blocks produced: {}", produced);
+        println!("Skipped slots: {}", skipped);
+        println!("Skip rate: {:.2}%", skip_rate);
     }
 
     println!("\nData collection completed.");

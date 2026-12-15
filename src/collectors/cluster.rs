@@ -24,3 +24,44 @@ pub async fn get_epoch_info(rpc: &RpcClient) -> Result<EpochInfo> {
     let info: EpochInfo = rpc.call("getEpochInfo", json!([])).await?;
     Ok(info)
 }
+
+use std::collections::HashMap;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockProduction {
+    pub context: ProductionContext,
+    pub value: ProductionValue,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProductionContext {
+    pub slot: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductionValue {
+    pub by_identity: HashMap<String, [u64; 2]>,
+    pub range: ProductionRange,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductionRange {
+    pub first_slot: u64,
+    pub last_slot: u64,
+}
+
+pub async fn get_block_production(
+    rpc: &RpcClient,
+) -> Result<BlockProduction> {
+    let production: BlockProduction = rpc
+        .call(
+            "getBlockProduction",
+            json!([{"commitment": "finalized"}]),
+        )
+        .await?;
+
+    Ok(production)
+}
