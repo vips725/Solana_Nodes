@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 
 use crate::collectors;
-use crate::rpc::client::{RpcClient, RpcMetricsSnapshot};
+use crate::rpc::client::RpcClient;
 
 // ====================================
 // VALIDATOR PRODUCTION OBSERVATION
@@ -43,7 +43,6 @@ pub struct TelemetrySnapshot {
 
     pub validator_observations: Vec<ValidatorObservation>,
 
-    pub rpc_metrics: RpcMetricsSnapshot,
 }
 
 // ====================================
@@ -188,9 +187,6 @@ pub async fn collect_snapshot(
         .unwrap_or_default()
         .as_secs();
 
-    // Capture RPC metrics after all collection requests.
-    let rpc_metrics = rpc.metrics_snapshot();
-
     Ok(TelemetrySnapshot {
         timestamp,
 
@@ -209,7 +205,5 @@ pub async fn collect_snapshot(
         missing_opportunities,
 
         validator_observations,
-
-        rpc_metrics,
     })
 }

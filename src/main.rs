@@ -83,34 +83,6 @@ fn display_snapshot(snapshot: &TelemetrySnapshot) {
         );
     }
 
-    // RPC performance
-    println!("\n========== RPC PERFORMANCE ==========");
-
-    println!(
-        "Total requests: {}",
-        snapshot.rpc_metrics.total_requests
-    );
-
-    println!(
-        "Successful requests: {}",
-        snapshot.rpc_metrics.successful_requests
-    );
-
-    println!(
-        "Failed requests: {}",
-        snapshot.rpc_metrics.failed_requests
-    );
-
-    println!(
-        "Average latency: {:.2} ms",
-        snapshot.rpc_metrics.average_latency_ms
-    );
-
-    println!(
-        "Last request latency: {:.2} ms",
-        snapshot.rpc_metrics.last_latency_ms
-    );
-
     println!("\n========================================");
 }
 
@@ -172,19 +144,6 @@ async fn main() -> Result<()> {
     }
 
     println!("\nMonitoring agent stopped.");
-
-    let final_metrics = rpc.metrics_snapshot();
-
-    println!("\n========== FINAL RPC METRICS ==========");
-
-    println!("Total requests: {}", final_metrics.total_requests);
-    println!("Successful: {}", final_metrics.successful_requests);
-    println!("Failed: {}", final_metrics.failed_requests);
-
-    println!(
-        "Average latency: {:.2} ms",
-        final_metrics.average_latency_ms
-    );
 
     Ok(())
 }
