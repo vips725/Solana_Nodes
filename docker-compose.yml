@@ -1,0 +1,17 @@
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg17
+    container_name: validator-timescaledb
+    environment:
+      POSTGRES_USER: validator
+      POSTGRES_PASSWORD: validator_dev_password
+      POSTGRES_DB: validator_intelligence
+    ports:
+      - "5432:5432"
+    volumes:
+      - validator_db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  validator_db:
