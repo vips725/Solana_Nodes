@@ -1,106 +1,190 @@
 
 mod rpc;
 mod collectors;
+mod monitoring;
 
 use anyhow::Result;
+use std::time::Duration;
+
 use rpc::client::RpcClient;
+use monitoring::TelemetrySnapshot;
 
 const RPC_URL: &str = "https://api.mainnet-beta.solana.com";
+const POLL_INTERVAL_SECS: u64 = 30;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    println!("====================================");
-    println!(" Solana Validator Intelligence Engine");
-    println!("====================================\n");
+fn display_snapshot(snapshot: &TelemetrySnapshot) {
+    println!("\n========================================");
+    println!("       MONITORING SNAPSHOT");
+    println!("========================================");
 
-    let rpc = RpcClient::new(RPC_URL.to_string());
+    println!("Timestamp: {}", snapshot.timestamp);
 
-    // 1. Cluster telemetry
-    println!("Fetching cluster telemetry...");
+    // Cluster information
+    println!("\n========== CLUSTER ==========");
 
-    let slot = collectors::cluster::get_current_slot(&rpc).await?;
-    let epoch = collectors::cluster::get_epoch_info(&rpc).await?;
-
-    println!("\n========== CLUSTER TELEMETRY ==========");
-    println!("Current slot: {}", slot);
-    println!("Current epoch: {}", epoch.epoch);
-    println!("Slot index in epoch: {}", epoch.slot_index);
-    println!("Slots in epoch: {}", epoch.slots_in_epoch);
-    println!("Absolute slot: {}", epoch.absolute_slot);
-    println!("Block height: {}", epoch.block_height);
-
-    let progress =
-        (epoch.slot_index as f64 / epoch.slots_in_epoch as f64) * 100.0;
-
-    println!("Epoch progress: {:.2}%", progress);
-
-    // 2. Validator telemetry
-    println!("\nFetching validator vote accounts...");
-
-    let accounts =
-        collectors::validators::get_vote_accounts(&rpc).await?;
-
-    println!("\n========== VALIDATOR SUMMARY ==========");
-    println!("Current vote accounts: {}", accounts.current.len());
-    println!("Delinquent vote accounts: {}", accounts.delinquent.len());
-
-    // Display delinquent validators
-    println!("\n========== DELINQUENT VALIDATORS ==========");
-
-    for validator in accounts.delinquent.iter().take(10) {
-        let stake_sol =
-            validator.activated_stake as f64 / 1_000_000_000.0;
-
-        println!("Vote Account: {}", validator.vote_pubkey);
-        println!("Validator Identity: {}", validator.node_pubkey);
-        println!("Last Vote Slot: {}", validator.last_vote);
-        println!("Root Slot: {}", validator.root_slot);
-        println!("Commission: {}%", validator.commission);
-        println!("Activated Stake: {:.2} SOL", stake_sol);
-        println!("----------------------------------------");
-    }
-
-    // 3. Block production statistics
-    println!("\nFetching block production statistics...");
-
-    let production =
-        collectors::cluster::get_block_production(&rpc).await?;
-
-    println!("\n========== BLOCK PRODUCTION ==========");
-
-    println!("Evaluated at slot: {}", production.context.slot);
+    println!("Current slot: {}", snapshot.current_slot);
+    println!("Current epoch: {}", snapshot.epoch);
 
     println!(
-        "Production range: {} - {}",
-        production.value.range.first_slot,
-        production.value.range.last_slot
+        "Epoch progress: {:.2}%",
+        snapshot.epoch_progress
+    );
+
+    // Validator information
+    println!("\n========== VALIDATORS ==========");
+
+    println!(
+        "Current validators: {}",
+        snapshot.current_validators
+    );
+
+    println!(
+        "Delinquent validators: {}",
+        snapshot.delinquent_validators
     );
 
     println!(
         "Validators with production data: {}",
-        production.value.by_identity.len()
+        snapshot.production_validator_count
     );
 
-    for (identity, stats) in production.value.by_identity.iter().take(10) {
-        let assigned = stats[0];
-        let produced = stats[1];
+    // Production analysis
+    println!("\n========== PRODUCTION ANALYSIS ==========");
 
-        let skipped = assigned.saturating_sub(produced);
+    println!("Monitored slots: {}", snapshot.monitored_slots);
+    println!("Produced blocks: {}", snapshot.produced_blocks);
 
-        let skip_rate = if assigned > 0 {
-            (skipped as f64 / assigned as f64) * 100.0
-        } else {
-            0.0
-        };
+    println!(
+        "Missing opportunities: {}",
+        snapshot.missing_opportunities
+    );
 
-        println!("\nValidator: {}", identity);
-        println!("Leader slots assigned: {}", assigned);
-        println!("Blocks produced: {}", produced);
-        println!("Skipped slots: {}", skipped);
-        println!("Skip rate: {:.2}%", skip_rate);
+    for validator in &snapshot.validator_observations {
+        println!("\nValidator: {}", validator.identity);
+
+        println!(
+            "Assigned slots: {}",
+            validator.assigned_slots
+        );
+
+        println!(
+            "Produced blocks: {}",
+            validator.produced_blocks
+        );
+
+        println!(
+            "Missing opportunities: {}",
+            validator.missing_opportunities
+        );
+
+        println!(
+            "Production rate: {:.2}%",
+            validator.production_rate
+        );
     }
 
-    println!("\nData collection completed.");
+    // RPC performance
+    println!("\n========== RPC PERFORMANCE ==========");
+
+    println!(
+        "Total requests: {}",
+        snapshot.rpc_metrics.total_requests
+    );
+
+    println!(
+        "Successful requests: {}",
+        snapshot.rpc_metrics.successful_requests
+    );
+
+    println!(
+        "Failed requests: {}",
+        snapshot.rpc_metrics.failed_requests
+    );
+
+    println!(
+        "Average latency: {:.2} ms",
+        snapshot.rpc_metrics.average_latency_ms
+    );
+
+    println!(
+        "Last request latency: {:.2} ms",
+        snapshot.rpc_metrics.last_latency_ms
+    );
+
+    println!("\n========================================");
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    println!("========================================");
+    println!(" SOLANA VALIDATOR INTELLIGENCE ENGINE");
+    println!("========================================");
+
+    println!("Connecting to Solana Mainnet RPC...");
+
+    let rpc = RpcClient::new(RPC_URL.to_string());
+
+    println!("RPC client initialized.");
+
+    println!(
+        "Monitoring interval: {} seconds",
+        POLL_INTERVAL_SECS
+    );
+
+    println!("Press CTRL+C to stop monitoring.\n");
+
+    let mut interval =
+        tokio::time::interval(Duration::from_secs(POLL_INTERVAL_SECS));
+
+    let mut cycle = 0u64;
+
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                println!("\nShutdown signal received.");
+                break;
+            }
+
+            _ = interval.tick() => {
+                cycle += 1;
+
+                println!("\n\n########################################");
+                println!("MONITORING CYCLE: {}", cycle);
+                println!("########################################");
+
+                match monitoring::collect_snapshot(&rpc).await {
+                    Ok(snapshot) => {
+                        display_snapshot(&snapshot);
+                    }
+
+                    Err(error) => {
+                        eprintln!(
+                            "\nMonitoring cycle {} failed: {:#}",
+                            cycle,
+                            error
+                        );
+
+                        println!("The agent will retry in the next cycle.");
+                    }
+                }
+            }
+        }
+    }
+
+    println!("\nMonitoring agent stopped.");
+
+    let final_metrics = rpc.metrics_snapshot();
+
+    println!("\n========== FINAL RPC METRICS ==========");
+
+    println!("Total requests: {}", final_metrics.total_requests);
+    println!("Successful: {}", final_metrics.successful_requests);
+    println!("Failed: {}", final_metrics.failed_requests);
+
+    println!(
+        "Average latency: {:.2} ms",
+        final_metrics.average_latency_ms
+    );
 
     Ok(())
 }

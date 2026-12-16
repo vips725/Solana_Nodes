@@ -1,9 +1,15 @@
 
-use anyhow::Result;
+use std::collections::HashMap;
+
+use anyhow::{anyhow, Result};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::rpc::client::RpcClient;
+
+// ====================================
+// EPOCH INFORMATION
+// ====================================
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +31,9 @@ pub async fn get_epoch_info(rpc: &RpcClient) -> Result<EpochInfo> {
     Ok(info)
 }
 
-use std::collections::HashMap;
+// ====================================
+// BLOCK PRODUCTION INFORMATION
+// ====================================
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,4 +72,52 @@ pub async fn get_block_production(
         .await?;
 
     Ok(production)
+}
+
+// ====================================
+// LEADER SCHEDULE
+// ====================================
+
+pub async fn get_leader_schedule(
+    rpc: &RpcClient,
+) -> Result<Option<HashMap<String, Vec<u64>>>> {
+    let response: Value = rpc
+        .call(
+            "getLeaderSchedule",
+            json!([null, {"commitment": "finalized"}]),
+        )
+        .await?;
+
+    if response.is_null() {
+        return Ok(None);
+    }
+
+    let schedule: HashMap<String, Vec<u64>> =
+        serde_json::from_value(response)
+            .map_err(|e| anyhow!("Invalid leader schedule: {}", e))?;
+
+    Ok(Some(schedule))
+}
+
+// ====================================
+// ACTUAL PRODUCED BLOCKS
+// ====================================
+
+pub async fn get_confirmed_blocks(
+    rpc: &RpcClient,
+    start_slot: u64,
+    end_slot: u64,
+) -> Result<Vec<u64>> {
+    let blocks: Vec<u64> = rpc
+        .call(
+            "getBlocks",
+            json!([
+                start_slot,
+                end_slot,
+                {"commitment": "finalized"}
+            ]),
+        )
+        .await?;
+
+    Ok(blocks)
 }
