@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package validator.monitoring.v1;
+
+service MonitoringIngestor {
+    rpc SubmitBatch(ObservationBatch) returns (IngestAck);
+}
+
+message ObservationBatch {
+    string agent_id = 1;
+    string region = 2;
+    string batch_id = 3;
+
+    int64 observed_at_unix_ms = 4;
+
+    ClusterSnapshot cluster = 5;
+
+    repeated ValidatorObservation validators = 6;
+    repeated RpcObservation rpc_observations = 7;
+}
+
+message ClusterSnapshot {
+    uint64 current_slot = 1;
+    uint64 epoch = 2;
+    uint64 slot_index = 3;
+    uint64 block_height = 4;
+
+    uint32 current_vote_accounts = 5;
+    uint32 delinquent_vote_accounts = 6;
+}
+
+message ValidatorObservation {
+    string identity = 1;
+    string vote_account = 2;
+
+    uint64 activated_stake = 3;
+    uint32 commission = 4;
+
+    uint64 last_vote = 5;
+    uint64 root_slot = 6;
+
+    uint64 assigned_slots = 7;
+    uint64 produced_blocks = 8;
+    uint64 missing_slots = 9;
+
+    optional double production_rate = 10;
+}
+
+message RpcObservation {
+    int64 timestamp_unix_ms = 1;
+
+    string endpoint = 2;
+    string method = 3;
+
+    double latency_ms = 4;
+    bool success = 5;
+
+    optional string error_message = 6;
+}
+
+message IngestAck {
+    bool duplicate = 1;
+
+    uint32 accepted_validators = 2;
+    uint32 accepted_rpc_observations = 3;
+    uint32 detected_anomalies = 4;
+
+    double mean_reliability_score = 5;
+}
