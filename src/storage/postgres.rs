@@ -11,22 +11,32 @@ pub struct Database {
 }
 
 impl Database {
-    pub async fn connect(database_url: &str) -> Result<Self> {
-        let pool = PgPoolOptions::new()
-            .max_connections(10)
-            .connect(database_url)
-            .await
-            .context("Failed to connect to PostgreSQL")?;
+    
+pub async fn connect(database_url: &str) -> Result<Self> {
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(database_url)
+        .await
+        .context("Failed to connect to PostgreSQL")?;
 
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .context("Failed to run database migrations")?;
+    // Resolve migrations from the Cargo project root.
+    let migrations_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("migrations");
 
-        println!("PostgreSQL + TimescaleDB connected.");
+    // Load and execute migrations at runtime.
+    let migrator = sqlx::migrate::Migrator::new(migrations_path)
+        .await
+        .context("Failed to load database migrations")?;
 
-        Ok(Self { pool })
-    }
+    migrator
+        .run(&pool)
+        .await
+        .context("Failed to run database migrations")?;
+
+    println!("PostgreSQL + TimescaleDB connected.");
+
+    Ok(Self { pool })
+}
 
     pub async fn save_rpc_observations(
         &self,
