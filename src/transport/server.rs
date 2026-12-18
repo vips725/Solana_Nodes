@@ -1,0 +1,270 @@
+use std::env;
+use std::net::SocketAddr;
+use std::sync::Mutex;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use tonic::transport::Server;
+use tonic::{Request, Response, Status};
+
+use crate::intelligence::anomaly::{RpcLatencyDetector, detect_validator_anomalies};
+use crate::intelligence::reliability::assess_validators;
+use crate::intelligence::validator::ValidatorObservation;
+use crate::rpc::metrics::RpcObservation;
+use crate::storage::postgres::Database;
+
+use crate::transport::proto::monitoring::{
+    ClusterSnapshot, IngestAck, ObservationBatch, RpcObservation as ProtoRpcObservation,
+    ValidatorObservation as ProtoValidatorObservation,
+    monitoring_ingestor_server::{MonitoringIngestor, MonitoringIngestorServer},
+};
+
+const MAX_VALIDATORS_PER_BATCH: usize = 5_000;
+const MAX_RPC_OBSERVATIONS_PER_BATCH: usize = 5_000;
+
+struct MonitoringService {
+    database: Database,
+    rpc_detector: Mutex<RpcLatencyDetector>,
+}
+
+impl MonitoringService {
+    fn new(database: Database) -> Self {
+        Self {
+            database,
+            rpc_detector: Mutex::new(RpcLatencyDetector::default()),
+        }
+    }
+}
+
+fn validate_text(value: &str, field: &str, max_length: usize) -> Result<(), Status> {
+    if value.trim().is_empty() {
+        return Err(Status::invalid_argument(format!("{field} cannot be empty")));
+    }
+
+    if value.len() > max_length {
+        return Err(Status::invalid_argument(format!("{field} is too long")));
+    }
+
+    Ok(())
+}
+
+fn convert_validator(input: ProtoValidatorObservation) -> Result<ValidatorObservation, Status> {
+    validate_text(&input.identity, "validator identity", 128)?;
+    validate_text(&input.vote_account, "vote account", 128)?;
+
+    if input.commission > 100 {
+        return Err(Status::invalid_argument(
+            "Validator commission must be between 0 and 100",
+        ));
+    }
+
+    if let Some(rate) = input.production_rate {
+        if !rate.is_finite() || !(0.0..=100.0).contains(&rate) {
+            return Err(Status::invalid_argument(
+                "Production rate must be between 0 and 100",
+            ));
+        }
+    }
+
+    let commission = u8::try_from(input.commission)
+        .map_err(|_| Status::invalid_argument("Invalid commission"))?;
+
+    Ok(ValidatorObservation {
+        identity: input.identity,
+        vote_account: input.vote_account,
+        activated_stake: input.activated_stake,
+        commission,
+        last_vote: input.last_vote,
+        root_slot: input.root_slot,
+        assigned_slots: input.assigned_slots,
+        produced_blocks: input.produced_blocks,
+        missing_slots: input.missing_slots,
+        production_rate: input.production_rate,
+    })
+}
+
+fn convert_rpc_observation(input: ProtoRpcObservation) -> Result<RpcObservation, Status> {
+    validate_text(&input.endpoint, "RPC endpoint", 512)?;
+    validate_text(&input.method, "RPC method", 128)?;
+
+    if !input.latency_ms.is_finite() || input.latency_ms < 0.0 {
+        return Err(Status::invalid_argument(
+            "RPC latency must be a finite non-negative number",
+        ));
+    }
+
+    if let Some(message) = &input.error_message {
+        if message.len() > 2_048 {
+            return Err(Status::invalid_argument("RPC error message is too long"));
+        }
+    }
+
+    let timestamp = DateTime::<Utc>::from_timestamp_millis(input.timestamp_unix_ms)
+        .ok_or_else(|| Status::invalid_argument("Invalid RPC observation timestamp"))?;
+
+    Ok(RpcObservation {
+        timestamp,
+        endpoint: input.endpoint,
+        method: input.method,
+        latency_ms: input.latency_ms,
+        success: input.success,
+        error_message: input.error_message,
+    })
+}
+
+fn validate_cluster_timestamp(timestamp_ms: i64) -> Result<DateTime<Utc>, Status> {
+    DateTime::<Utc>::from_timestamp_millis(timestamp_ms)
+        .ok_or_else(|| Status::invalid_argument("Invalid batch timestamp"))
+}
+
+#[tonic::async_trait]
+impl MonitoringIngestor for MonitoringService {
+    async fn submit_batch(
+        &self,
+        request: Request<ObservationBatch>,
+    ) -> Result<Response<IngestAck>, Status> {
+        let batch = request.into_inner();
+
+        // 1. Validate the identity of the sending agent.
+        validate_text(&batch.agent_id, "agent_id", 128)?;
+        validate_text(&batch.region, "region", 128)?;
+        validate_text(&batch.batch_id, "batch_id", 256)?;
+
+        // 2. Protect the server from unexpectedly large batches.
+        if batch.validators.len() > MAX_VALIDATORS_PER_BATCH {
+            return Err(Status::resource_exhausted(
+                "Too many validator observations",
+            ));
+        }
+
+        if batch.rpc_observations.len() > MAX_RPC_OBSERVATIONS_PER_BATCH {
+            return Err(Status::resource_exhausted("Too many RPC observations"));
+        }
+
+        // 3. Convert and validate the batch timestamp.
+        let observed_at = validate_cluster_timestamp(batch.observed_at_unix_ms)?;
+
+        // 4. The cluster snapshot is required for this batch.
+        let cluster: ClusterSnapshot = batch
+            .cluster
+            .ok_or_else(|| Status::invalid_argument("Missing cluster snapshot"))?;
+
+        // 5. Convert Protobuf types into our internal Rust types.
+        let validators = batch
+            .validators
+            .into_iter()
+            .map(convert_validator)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let rpc_observations = batch
+            .rpc_observations
+            .into_iter()
+            .map(convert_rpc_observation)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // 6. Check whether this exact batch was already committed.
+        let already_received = self
+            .database
+            .agent_batch_exists(&batch.agent_id, &batch.batch_id)
+            .await
+            .map_err(|error| {
+                Status::internal(format!("Failed to check batch history: {error:#}"))
+            })?;
+
+        if already_received {
+            return Ok(Response::new(IngestAck {
+                duplicate: true,
+                ..Default::default()
+            }));
+        }
+
+        // 7. Calculate reliability scores centrally.
+        let assessments = assess_validators(cluster.current_slot, &validators);
+
+        // 8. Detect validator anomalies.
+        let mut anomalies = detect_validator_anomalies(cluster.current_slot, &validators);
+
+        // 9. Detect RPC failures and latency spikes.
+        {
+            let mut detector = self
+                .rpc_detector
+                .lock()
+                .map_err(|_| Status::internal("RPC anomaly detector lock failed"))?;
+
+            let rpc_anomalies = detector.inspect_batch(&batch.agent_id, &rpc_observations);
+
+            anomalies.extend(rpc_anomalies);
+        }
+
+        // 10. Persist the complete batch.
+        let inserted = self
+            .database
+            .save_agent_batch(
+                &batch.agent_id,
+                &batch.batch_id,
+                &batch.region,
+                observed_at,
+                cluster.current_slot,
+                cluster.epoch,
+                cluster.slot_index,
+                cluster.block_height,
+                cluster.current_vote_accounts as usize,
+                cluster.delinquent_vote_accounts as usize,
+                &validators,
+                &rpc_observations,
+                &assessments,
+                &anomalies,
+            )
+            .await
+            .map_err(|error| {
+                Status::internal(format!("Failed to persist observation batch: {error:#}"))
+            })?;
+
+        // The database primary key also protects against concurrent
+        // duplicate requests that pass the earlier existence check.
+        if !inserted {
+            return Ok(Response::new(IngestAck {
+                duplicate: true,
+                ..Default::default()
+            }));
+        }
+
+        let mean_score = if assessments.is_empty() {
+            0.0
+        } else {
+            assessments.iter().map(|item| item.score).sum::<f64>() / assessments.len() as f64
+        };
+
+        Ok(Response::new(IngestAck {
+            duplicate: false,
+            accepted_validators: validators.len() as u32,
+            accepted_rpc_observations: rpc_observations.len() as u32,
+            detected_anomalies: anomalies.len() as u32,
+            mean_reliability_score: mean_score,
+        }))
+    }
+}
+
+pub async fn run_server() -> Result<()> {
+    let database_url = env::var("DATABASE_URL").context("DATABASE_URL is missing")?;
+
+    let bind_address = env::var("GRPC_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:50051".to_string());
+
+    let address: SocketAddr = bind_address.parse().context("Invalid GRPC_BIND_ADDR")?;
+
+    // The central engine owns the database connection.
+    let database = Database::connect(&database_url).await?;
+
+    let service = MonitoringService::new(database);
+
+    println!("Central reliability engine starting.");
+    println!("gRPC listening on {address}");
+
+    Server::builder()
+        .add_service(MonitoringIngestorServer::new(service))
+        .serve(address)
+        .await
+        .context("gRPC server failed")?;
+
+    Ok(())
+}
