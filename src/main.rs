@@ -1,158 +1,165 @@
-
-mod rpc;
 mod collectors;
-mod telemetry;
+mod intelligence;
+mod rpc;
 mod storage;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use chrono::Utc;
+use std::env;
 use std::time::Duration;
 
-use rpc::client::RpcClient;
-use telemetry::TelemetrySnapshot;
+use collectors::cluster::{get_block_production, get_current_slot, get_epoch_info};
 
-const RPC_URL: &str = "https://api.mainnet-beta.solana.com";
-const MONITOR_INTERVAL_SECONDS: u64 = 10;
+use collectors::validators::get_vote_accounts;
+use intelligence::validator::analyse_validators;
+use rpc::pool::RpcPool;
+use storage::postgres::Database;
 
-async fn collect_snapshot(
-    rpc: &RpcClient,
-) -> Result<TelemetrySnapshot> {
+async fn collect_cycle(rpc: &RpcPool, database: &Database) -> Result<()> {
+    println!("\n======================================");
+    println!("Starting monitoring cycle");
+    println!("======================================");
 
-    // 1. Collect cluster information
-    let slot =
-        collectors::cluster::get_current_slot(rpc).await?;
+    // 1. Collect Solana cluster information
+    let current_slot = get_current_slot(rpc).await?;
+    let epoch_info = get_epoch_info(rpc).await?;
 
-    let epoch =
-        collectors::cluster::get_epoch_info(rpc).await?;
+    // 2. Collect validator vote accounts
+    let vote_accounts = get_vote_accounts(rpc).await?;
 
-    // 2. Collect validator information
-    let accounts =
-        collectors::validators::get_vote_accounts(rpc).await?;
+    // 3. Collect block production information
+    let production = get_block_production(rpc).await?;
 
-    // 3. Read RPC health metrics
-    let metrics = rpc.get_metrics();
+    // 4. Analyse validator performance
+    let validator_observations = analyse_validators(&vote_accounts, &production);
 
-    // 4. Build timestamped telemetry
-    let snapshot = TelemetrySnapshot::new(
-        slot,
-        epoch.epoch,
-        epoch.slot_index,
-        accounts.current.len(),
-        accounts.delinquent.len(),
-        metrics,
+    let timestamp = Utc::now();
+
+    // 5. Save cluster information
+    database
+        .save_cluster_snapshot(
+            timestamp,
+            current_slot,
+            epoch_info.epoch,
+            epoch_info.slot_index,
+            vote_accounts.current.len(),
+            vote_accounts.delinquent.len(),
+        )
+        .await?;
+
+    // 6. Save validator observations
+    database
+        .save_validator_observations(timestamp, &validator_observations)
+        .await?;
+
+    // 7. Display cluster information
+    println!("\nCLUSTER INFORMATION");
+    println!("Current slot: {}", current_slot);
+    println!("Epoch: {}", epoch_info.epoch);
+
+    println!(
+        "Slot progress: {}/{}",
+        epoch_info.slot_index, epoch_info.slots_in_epoch
     );
 
-    Ok(snapshot)
+    println!("Block height: {}", epoch_info.block_height);
+
+    println!("Current vote accounts: {}", vote_accounts.current.len());
+
+    println!(
+        "Delinquent vote accounts: {}",
+        vote_accounts.delinquent.len()
+    );
+
+    println!("Validators analysed: {}", validator_observations.len());
+
+    // 8. Rank validators by production rate
+    let mut ranked = validator_observations
+        .iter()
+        .filter_map(|validator| validator.production_rate.map(|rate| (validator, rate)))
+        .collect::<Vec<_>>();
+
+    ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+    println!("\nLOWEST FIVE PRODUCTION RATES");
+
+    for (validator, rate) in ranked.iter().take(5) {
+        println!(
+            "Identity: {} | Production: {:.2}% | Missing slots: {}",
+            validator.identity, rate, validator.missing_slots
+        );
+    }
+
+    println!("\nMonitoring cycle completed.");
+
+    Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    dotenvy::dotenv().ok();
 
-    println!("==========================================");
-    println!(" SOLANA VALIDATOR INTELLIGENCE ENGINE");
-    println!("==========================================");
+    println!("======================================");
+    println!("Solana Validator Intelligence & Reliability Engine");
+    println!("======================================");
 
-    let rpc = RpcClient::new(RPC_URL.to_string());
+    let database_url = env::var("DATABASE_URL").context("DATABASE_URL missing from .env")?;
 
-    let mut interval = tokio::time::interval(
-        Duration::from_secs(MONITOR_INTERVAL_SECONDS)
-    );
+    let endpoints = env::var("RPC_ENDPOINTS")
+        .context("RPC_ENDPOINTS missing from .env")?
+        .split(',')
+        .map(|endpoint| endpoint.trim().to_string())
+        .filter(|endpoint| !endpoint.is_empty())
+        .collect::<Vec<_>>();
 
-    println!("\nMonitoring started...");
-    println!("Interval: {} seconds", MONITOR_INTERVAL_SECONDS);
-    println!("Press Ctrl+C to stop.\n");
+    // Initialize RPC pool
+    let rpc = RpcPool::new(endpoints)?;
+
+    println!("RPC endpoints configured: {}", rpc.endpoint_count());
+
+    // Initialize database
+    let database = Database::connect(&database_url).await?;
+
+    // Monitoring interval
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    println!("Monitoring loop started.");
+    println!("Collection interval: 10 seconds");
+    println!("Press Ctrl+C to stop.");
 
     loop {
         tokio::select! {
-
-            // Run monitoring cycle
             _ = interval.tick() => {
+                let cycle_result =
+                    collect_cycle(&rpc, &database).await;
 
-                println!("\n========== MONITORING CYCLE ==========");
+                // Persist RPC request observations
+                let observations = rpc.take_observations();
 
-                match collect_snapshot(&rpc).await {
-
-                    Ok(snapshot) => {
-
-                        println!("Current slot: {}", snapshot.current_slot);
-                        println!("Current epoch: {}", snapshot.current_epoch);
-                        println!("Slot index: {}", snapshot.slot_index);
-
-                        println!(
-                            "Current validators: {}",
-                            snapshot.current_vote_accounts
-                        );
-
-                        println!(
-                            "Delinquent validators: {}",
-                            snapshot.delinquent_vote_accounts
-                        );
-
-                        println!("\n========== RPC HEALTH ==========");
-
-                        println!(
-                            "Total requests: {}",
-                            snapshot.rpc_total_requests
-                        );
-
-                        println!(
-                            "Successful requests: {}",
-                            snapshot.rpc_successful_requests
-                        );
-
-                        println!(
-                            "Failed requests: {}",
-                            snapshot.rpc_failed_requests
-                        );
-
-                        println!(
-                            "Timeout requests: {}",
-                            snapshot.rpc_timeout_requests
-                        );
-
-                        println!(
-                            "Average latency: {:.2} ms",
-                            snapshot.rpc_average_latency_ms
-                        );
-
-                        println!(
-                            "Maximum latency: {:.2} ms",
-                            snapshot.rpc_max_latency_ms
-                        );
-
-                        // Save historical telemetry
-                        match storage::save_snapshot(&snapshot).await {
-
-                            Ok(_) => {
-                                println!("\nTelemetry saved successfully.");
-                            }
-
-                            Err(error) => {
-                                eprintln!(
-                                    "Storage error: {:#}",
-                                    error
-                                );
-                            }
-                        }
-
-                    }
-
-                    Err(error) => {
+                if !observations.is_empty() {
+                    if let Err(error) =
+                        database.save_rpc_observations(&observations).await
+                    {
                         eprintln!(
-                            "Monitoring cycle failed: {:#}",
+                            "Failed to save RPC observations: {:#}",
                             error
                         );
                     }
                 }
+
+                if let Err(error) = cycle_result {
+                    eprintln!(
+                        "Monitoring cycle failed: {:#}",
+                        error
+                    );
+                }
             }
 
-            // Graceful shutdown
-            result = tokio::signal::ctrl_c() => {
-
-                result?;
-
+            _ = tokio::signal::ctrl_c() => {
                 println!("\nShutdown signal received.");
                 println!("Stopping monitoring agent.");
-
                 break;
             }
         }

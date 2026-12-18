@@ -1,9 +1,8 @@
-
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::rpc::client::RpcClient;
+use crate::rpc::pool::RpcPool;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,11 +22,6 @@ pub struct VoteAccounts {
     pub delinquent: Vec<VoteAccount>,
 }
 
-pub async fn get_vote_accounts(
-    rpc: &RpcClient,
-) -> Result<VoteAccounts> {
-    let accounts: VoteAccounts =
-        rpc.call("getVoteAccounts", json!([])).await?;
-
-    Ok(accounts)
+pub async fn get_vote_accounts(rpc: &RpcPool) -> Result<VoteAccounts> {
+    rpc.call("getVoteAccounts", json!([])).await
 }
