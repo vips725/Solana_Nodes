@@ -67,3 +67,20 @@ message IngestAck {
 
     double mean_reliability_score = 5;
 }
+
+// Sent periodically by every monitoring agent.
+message AgentHeartbeat {
+    string agent_id = 1;
+    string region = 2;
+    string hostname = 3;
+    string agent_version = 4;
+
+    int64 sent_at_unix_ms = 5;
+    uint64 uptime_seconds = 6;
+}
+
+// Returned by the central engine after receiving a heartbeat.
+message HeartbeatAck {
+    bool accepted = 1;
+    int64 server_received_at_unix_ms = 2;
+}
