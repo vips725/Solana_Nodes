@@ -8,11 +8,13 @@ use chrono::Utc;
 use tonic::Request;
 
 use crate::collectors::cluster::{get_block_production, get_current_slot, get_epoch_info};
+use crate::collectors::prometheus::scrape_endpoints;
 use crate::collectors::validators::get_vote_accounts;
 use crate::intelligence::validator::analyse_validators;
 use crate::rpc::pool::RpcPool;
 
 use crate::transport::proto::monitoring::{
+    AgentHeartbeat, AgaveMetricSample as ProtoAgaveMetricSample,
     ClusterSnapshot, ObservationBatch, RpcObservation as ProtoRpcObservation,
     ValidatorObservation as ProtoValidatorObservation,
     monitoring_ingestor_client::MonitoringIngestorClient,
@@ -41,6 +43,35 @@ pub async fn run_agent() -> Result<()> {
     let channel = tonic::transport::Endpoint::from_shared(grpc_endpoint.clone())?.connect_lazy();
 
     let mut client = MonitoringIngestorClient::new(channel);
+
+    // A separate cloned gRPC client sends heartbeats even if RPC collection
+    // or batch ingestion is slow.
+    let mut heartbeat_client = client.clone();
+    let heartbeat_agent_id = agent_id.clone();
+    let heartbeat_region = region.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(15));
+        loop {
+            ticker.tick().await;
+            let heartbeat = AgentHeartbeat {
+                agent_id: heartbeat_agent_id.clone(),
+                region: heartbeat_region.clone(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                sent_at_unix_ms: Utc::now().timestamp_millis(),
+            };
+
+            match heartbeat_client.heartbeat(Request::new(heartbeat)).await {
+                Ok(response) => {
+                    if response.into_inner().accepted {
+                        println!("Heartbeat acknowledged for {heartbeat_agent_id}");
+                    } else {
+                        eprintln!("Central engine rejected heartbeat for {heartbeat_agent_id}");
+                    }
+                }
+                Err(error) => eprintln!("Heartbeat failed for {heartbeat_agent_id}: {error}"),
+            }
+        }
+    });
 
     // Keep unsent batches in memory if the central engine is unavailable.
     let mut pending_batches: VecDeque<ObservationBatch> = VecDeque::new();
@@ -85,12 +116,13 @@ pub async fn run_agent() -> Result<()> {
                         println!(
                             "Batch {} acknowledged. \
                              Duplicate: {} | Validators: {} | \
-                             RPC observations: {} | Anomalies: {} | \
+                             RPC observations: {} | Agave metrics: {} | Anomalies: {} | \
                              Mean reliability: {:.2}",
                             batch.batch_id,
                             ack.duplicate,
                             ack.accepted_validators,
                             ack.accepted_rpc_observations,
+                            ack.accepted_agave_metrics,
                             ack.detected_anomalies,
                             ack.mean_reliability_score
                         );
@@ -183,6 +215,33 @@ async fn collect_batch(
         })
         .collect();
 
+    // Optional direct scrape of Agave's Prometheus metrics endpoint(s).
+    // Configure AGAVE_METRICS_ENDPOINTS as comma-separated HTTP URLs.
+    let metrics_endpoints = env::var("AGAVE_METRICS_ENDPOINTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|endpoint| !endpoint.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+
+    let agave_metrics = if metrics_endpoints.is_empty() {
+        Vec::new()
+    } else {
+        scrape_endpoints(&metrics_endpoints).await?
+    };
+
+    let proto_agave_metrics = agave_metrics
+        .into_iter()
+        .map(|sample| ProtoAgaveMetricSample {
+            timestamp_unix_ms: sample.observed_at.timestamp_millis(),
+            endpoint: sample.endpoint,
+            metric_name: sample.metric_name,
+            labels: sample.labels,
+            value: sample.value,
+        })
+        .collect();
+
     Ok(ObservationBatch {
         agent_id: agent_id.to_string(),
         region: region.to_string(),
@@ -205,5 +264,8 @@ async fn collect_batch(
 
         validators: proto_validators,
         rpc_observations: proto_rpc_observations,
+        agave_metrics: proto_agave_metrics,
     })
 }
+
+        

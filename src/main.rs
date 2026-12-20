@@ -22,8 +22,18 @@ async fn main() -> Result<()> {
             transport::agent::run_agent().await?;
         }
 
+        "geyser" => {
+            #[cfg(feature = "geyser")]
+            collectors::yellowstone::run_yellowstone_collector().await?;
+
+            #[cfg(not(feature = "geyser"))]
+            return Err(anyhow!(
+                "Yellowstone support is optional. Rebuild with: cargo run --features geyser"
+            ));
+        }
+
         _ => {
-            return Err(anyhow!("Invalid APP_MODE. Use 'server' or 'agent'."));
+            return Err(anyhow!("Invalid APP_MODE. Use 'server', 'agent', or 'geyser'."));
         }
     }
 

@@ -4,6 +4,7 @@ package validator.monitoring.v1;
 
 service MonitoringIngestor {
     rpc SubmitBatch(ObservationBatch) returns (IngestAck);
+    rpc Heartbeat(AgentHeartbeat) returns (HeartbeatAck);
 }
 
 message ObservationBatch {
@@ -17,6 +18,7 @@ message ObservationBatch {
 
     repeated ValidatorObservation validators = 6;
     repeated RpcObservation rpc_observations = 7;
+    repeated AgaveMetricSample agave_metrics = 8;
 }
 
 message ClusterSnapshot {
@@ -66,21 +68,26 @@ message IngestAck {
     uint32 detected_anomalies = 4;
 
     double mean_reliability_score = 5;
+    uint32 accepted_agave_metrics = 6;
 }
 
-// Sent periodically by every monitoring agent.
+
 message AgentHeartbeat {
     string agent_id = 1;
     string region = 2;
-    string hostname = 3;
-    string agent_version = 4;
-
-    int64 sent_at_unix_ms = 5;
-    uint64 uptime_seconds = 6;
+    string version = 3;
+    int64 sent_at_unix_ms = 4;
 }
 
-// Returned by the central engine after receiving a heartbeat.
 message HeartbeatAck {
     bool accepted = 1;
-    int64 server_received_at_unix_ms = 2;
+    int64 server_time_unix_ms = 2;
+}
+
+message AgaveMetricSample {
+    int64 timestamp_unix_ms = 1;
+    string endpoint = 2;
+    string metric_name = 3;
+    string labels = 4;
+    double value = 5;
 }

@@ -1,6 +1,6 @@
 use std::env;
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -8,12 +8,15 @@ use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
 use crate::intelligence::anomaly::{RpcLatencyDetector, detect_validator_anomalies};
+use crate::intelligence::correlation::CrossAgentCorrelator;
+use crate::collectors::prometheus::AgaveMetricSample;
 use crate::intelligence::reliability::assess_validators;
 use crate::intelligence::validator::ValidatorObservation;
 use crate::rpc::metrics::RpcObservation;
 use crate::storage::postgres::Database;
 
 use crate::transport::proto::monitoring::{
+    AgentHeartbeat, HeartbeatAck, AgaveMetricSample as ProtoAgaveMetricSample,
     ClusterSnapshot, IngestAck, ObservationBatch, RpcObservation as ProtoRpcObservation,
     ValidatorObservation as ProtoValidatorObservation,
     monitoring_ingestor_server::{MonitoringIngestor, MonitoringIngestorServer},
@@ -21,17 +24,20 @@ use crate::transport::proto::monitoring::{
 
 const MAX_VALIDATORS_PER_BATCH: usize = 5_000;
 const MAX_RPC_OBSERVATIONS_PER_BATCH: usize = 5_000;
+const MAX_AGAVE_METRICS_PER_BATCH: usize = 20_000;
 
 struct MonitoringService {
-    database: Database,
+    database: Arc<Database>,
     rpc_detector: Mutex<RpcLatencyDetector>,
+    cross_agent: Mutex<CrossAgentCorrelator>,
 }
 
 impl MonitoringService {
-    fn new(database: Database) -> Self {
+    fn new(database: Arc<Database>) -> Self {
         Self {
             database,
             rpc_detector: Mutex::new(RpcLatencyDetector::default()),
+            cross_agent: Mutex::new(CrossAgentCorrelator::default()),
         }
     }
 }
@@ -112,6 +118,26 @@ fn convert_rpc_observation(input: ProtoRpcObservation) -> Result<RpcObservation,
     })
 }
 
+fn convert_agave_metric(input: ProtoAgaveMetricSample) -> Result<AgaveMetricSample, Status> {
+    validate_text(&input.endpoint, "Agave metrics endpoint", 512)?;
+    validate_text(&input.metric_name, "Agave metric name", 256)?;
+    if input.labels.len() > 4_096 {
+        return Err(Status::invalid_argument("Agave metric labels are too long"));
+    }
+    if !input.value.is_finite() {
+        return Err(Status::invalid_argument("Agave metric value must be finite"));
+    }
+    let observed_at = DateTime::<Utc>::from_timestamp_millis(input.timestamp_unix_ms)
+        .ok_or_else(|| Status::invalid_argument("Invalid Agave metric timestamp"))?;
+    Ok(AgaveMetricSample {
+        observed_at,
+        endpoint: input.endpoint,
+        metric_name: input.metric_name,
+        labels: input.labels,
+        value: input.value,
+    })
+}
+
 fn validate_cluster_timestamp(timestamp_ms: i64) -> Result<DateTime<Utc>, Status> {
     DateTime::<Utc>::from_timestamp_millis(timestamp_ms)
         .ok_or_else(|| Status::invalid_argument("Invalid batch timestamp"))
@@ -119,6 +145,23 @@ fn validate_cluster_timestamp(timestamp_ms: i64) -> Result<DateTime<Utc>, Status
 
 #[tonic::async_trait]
 impl MonitoringIngestor for MonitoringService {
+    async fn heartbeat(
+        &self,
+        request: Request<AgentHeartbeat>,
+    ) -> Result<Response<HeartbeatAck>, Status> {
+        let heartbeat = request.into_inner();
+        validate_text(&heartbeat.agent_id, "agent_id", 128)?;
+        validate_text(&heartbeat.region, "region", 128)?;
+        validate_text(&heartbeat.version, "version", 64)?;
+        let _sent_at = DateTime::<Utc>::from_timestamp_millis(heartbeat.sent_at_unix_ms)
+            .ok_or_else(|| Status::invalid_argument("Invalid heartbeat timestamp"))?;
+
+        Ok(Response::new(HeartbeatAck {
+            accepted: true,
+            server_time_unix_ms: Utc::now().timestamp_millis(),
+        }))
+    }
+
     async fn submit_batch(
         &self,
         request: Request<ObservationBatch>,
@@ -139,6 +182,10 @@ impl MonitoringIngestor for MonitoringService {
 
         if batch.rpc_observations.len() > MAX_RPC_OBSERVATIONS_PER_BATCH {
             return Err(Status::resource_exhausted("Too many RPC observations"));
+        }
+
+        if batch.agave_metrics.len() > MAX_AGAVE_METRICS_PER_BATCH {
+            return Err(Status::resource_exhausted("Too many Agave metric samples"));
         }
 
         // 3. Convert and validate the batch timestamp.
@@ -162,6 +209,12 @@ impl MonitoringIngestor for MonitoringService {
             .map(convert_rpc_observation)
             .collect::<Result<Vec<_>, _>>()?;
 
+        let agave_metrics = batch
+            .agave_metrics
+            .into_iter()
+            .map(convert_agave_metric)
+            .collect::<Result<Vec<_>, _>>()?;
+
         // 6. Check whether this exact batch was already committed.
         let already_received = self
             .database
@@ -183,6 +236,16 @@ impl MonitoringIngestor for MonitoringService {
 
         // 8. Detect validator anomalies.
         let mut anomalies = detect_validator_anomalies(cluster.current_slot, &validators);
+
+        // 8b. Correlate validator warnings reported by multiple agents.
+        {
+            let mut correlator = self
+                .cross_agent
+                .lock()
+                .map_err(|_| Status::internal("Cross-agent correlator lock failed"))?;
+            let corroborated = correlator.observe(&batch.agent_id, &anomalies);
+            anomalies.extend(corroborated);
+        }
 
         // 9. Detect RPC failures and latency spikes.
         {
@@ -241,6 +304,7 @@ impl MonitoringIngestor for MonitoringService {
             accepted_rpc_observations: rpc_observations.len() as u32,
             detected_anomalies: anomalies.len() as u32,
             mean_reliability_score: mean_score,
+            accepted_agave_metrics: agave_metrics.len() as u32,
         }))
     }
 }
@@ -253,7 +317,7 @@ pub async fn run_server() -> Result<()> {
     let address: SocketAddr = bind_address.parse().context("Invalid GRPC_BIND_ADDR")?;
 
     // The central engine owns the database connection.
-    let database = Database::connect(&database_url).await?;
+    let database = Arc::new(Database::connect(&database_url).await?);
 
     let service = MonitoringService::new(database);
 
