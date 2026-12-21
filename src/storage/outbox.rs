@@ -30,9 +30,8 @@ pub struct QueuedBatch {
 }
 
 impl DurableOutbox {
-    /// Opens or creates the local SQLite outbox.
+    // Open or create the local SQLite database.
     pub async fn connect(path: &str) -> Result<Self> {
-        // Create the parent directory if it does not exist.
         let database_path = Path::new(path);
 
         if let Some(parent) = database_path
@@ -44,7 +43,6 @@ impl DurableOutbox {
                 .context("Could not create outbox directory")?;
         }
 
-        // Configure SQLite for durable local queue storage.
         let options = SqliteConnectOptions::new()
             .filename(database_path)
             .create_if_missing(true)
@@ -58,23 +56,17 @@ impl DurableOutbox {
             .await
             .context("Could not open local SQLite outbox")?;
 
-        // Create the queue table.
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS agent_outbox (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-
                 agent_id TEXT NOT NULL,
                 batch_id TEXT NOT NULL,
-
                 payload BLOB NOT NULL,
-
                 created_at_ms INTEGER NOT NULL,
-
                 attempts INTEGER NOT NULL DEFAULT 0,
                 last_attempt_at_ms INTEGER,
                 last_error TEXT,
-
                 UNIQUE(agent_id, batch_id)
             )
             "#,
@@ -97,10 +89,7 @@ impl DurableOutbox {
         Ok(Self { pool })
     }
 
-    /// Stores a Protobuf observation batch before network delivery.
-    ///
-    /// Returns true if a new batch was inserted.
-    /// Returns false if the same agent/batch ID already exists.
+    // Save a Protobuf batch before attempting network delivery.
     pub async fn enqueue(
         &self,
         batch: &ObservationBatch,
@@ -130,7 +119,7 @@ impl DurableOutbox {
         Ok(result.rows_affected() == 1)
     }
 
-    /// Returns the oldest pending batch for this agent.
+    // Retrieve the oldest pending batch.
     pub async fn next_pending_batch(
         &self,
         agent_id: &str,
@@ -157,7 +146,6 @@ impl DurableOutbox {
         let payload: Vec<u8> = row.try_get("payload")?;
         let attempts: i64 = row.try_get("attempts")?;
 
-        // Decode the original Protobuf message.
         let batch = ObservationBatch::decode(payload.as_slice())
             .context("Could not decode stored Protobuf batch")?;
 
@@ -168,7 +156,7 @@ impl DurableOutbox {
         }))
     }
 
-    /// Returns the number of batches waiting for this agent.
+    // Count queued batches for an agent.
     pub async fn pending_count(
         &self,
         agent_id: &str,
@@ -188,7 +176,7 @@ impl DurableOutbox {
             .context("Invalid pending outbox count")
     }
 
-    /// Records a failed delivery attempt but retains the batch.
+    // Retain failed batches and record delivery attempts.
     pub async fn record_failure(
         &self,
         id: i64,
@@ -212,12 +200,12 @@ impl DurableOutbox {
         .bind(id)
         .execute(&self.pool)
         .await
-        .context("Could not record outbox delivery failure")?;
+        .context("Could not record delivery failure")?;
 
         Ok(())
     }
 
-    /// Deletes a batch only after the central server acknowledges it.
+    // Delete only after the server acknowledges delivery.
     pub async fn acknowledge(&self, id: i64) -> Result<()> {
         sqlx::query(
             r#"
@@ -228,7 +216,7 @@ impl DurableOutbox {
         .bind(id)
         .execute(&self.pool)
         .await
-        .context("Could not remove acknowledged batch")?;
+        .context("Could not acknowledge outbox batch")?;
 
         Ok(())
     }

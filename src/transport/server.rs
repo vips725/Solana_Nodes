@@ -275,6 +275,7 @@ impl MonitoringIngestor for MonitoringService {
                 cluster.delinquent_vote_accounts as usize,
                 &validators,
                 &rpc_observations,
+                &agave_metrics,
                 &assessments,
                 &anomalies,
             )

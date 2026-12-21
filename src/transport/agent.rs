@@ -112,18 +112,18 @@ pub async fn run_agent() -> Result<()> {
                 .heartbeat(Request::new(heartbeat))
                 .await
             {
-                Ok(response) if response.into_inner().accepted => {
-                    println!(
-                        "Heartbeat acknowledged: {heartbeat_agent_id}"
-                    );
+                Ok(response) => {
+                    let inner = response.into_inner();
+                    if inner.accepted {
+                        println!(
+                            "Heartbeat acknowledged: {heartbeat_agent_id}"
+                        );
+                    } else {
+                        eprintln!(
+                            "Heartbeat rejected: {heartbeat_agent_id}"
+                        );
+                    }
                 }
-
-                Ok(_) => {
-                    eprintln!(
-                        "Heartbeat rejected: {heartbeat_agent_id}"
-                    );
-                }
-
                 Err(error) => {
                     eprintln!(
                         "Heartbeat failed for {heartbeat_agent_id}: {error}"

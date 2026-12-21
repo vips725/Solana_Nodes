@@ -1,51 +1,98 @@
-
 [package]
 name = "validator-agent"
 version = "0.1.0"
 edition = "2024"
 
+# --------------------------------------------------
+# Optional features
+# --------------------------------------------------
+
+[features]
+default = []
+
+geyser = [
+    "dep:yellowstone-grpc-client",
+    "dep:yellowstone-grpc-proto",
+    "dep:futures"
+]
+
+# --------------------------------------------------
+# Main dependencies
+# --------------------------------------------------
+
 [dependencies]
+
+# Async runtime
 tokio = { version = "1", features = ["full"] }
 
-reqwest = {
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+anyhow = "1"
+
+# Date and time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Environment variables
+dotenvy = "0.15"
+
+# gRPC and Protobuf
+tonic = { version = "0.14", features = ["transport"] }
+tonic-prost = "0.14"
+prost = "0.14"
+
+# HTTP client
+reqwest = { 
     version = "0.12",
     default-features = false,
     features = ["json", "rustls-tls"]
 }
 
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-anyhow = "1"
+# Axum REST API
+axum = "0.8"
+
+# CORS
+tower-http = { version = "0.6", features = ["cors"] }
+
+# Constant-time API key comparison
+subtle = "2.6"
+
+# Prometheus parsing / streaming support
+futures = { version = "0.3", optional = true }
+
+# Yellowstone Geyser
+yellowstone-grpc-client = {
+    version = "16.0.1",
+    optional = true
+}
+
+yellowstone-grpc-proto = {
+    version = "14.0.1",
+    optional = true
+}
+
+# --------------------------------------------------
+# Database: PostgreSQL + SQLite
+# --------------------------------------------------
 
 sqlx = {
     version = "0.8",
     features = [
         "runtime-tokio-rustls",
         "postgres",
+        "sqlite",
         "chrono",
-        "migrate"
+        "migrate",
+        "macros"
     ]
 }
 
-chrono = { version = "0.4", features = ["serde"] }
-dotenvy = "0.15"
-tonic = { version = "0.14", features = ["transport"] }
-tonic-prost = "0.14"
-prost = "0.14"
+# --------------------------------------------------
+# Build dependencies
+# --------------------------------------------------
 
 [build-dependencies]
 tonic-prost-build = "0.14"
 protoc-bin-vendored = "3.3.0"
-axum = "0.8"
-tower-http = { version = "0.6", features = ["cors"] }
-subtle = "2.6"
-
-[dependencies.sqlx]
-version = "0.8"
-features = [
-    "runtime-tokio-rustls",
-    "postgres",
-    "sqlite",
-    "chrono",
-    "migrate"
-]

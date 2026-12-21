@@ -1,16 +1,15 @@
+use crate::collectors::prometheus::AgaveMetricSample;
 use crate::intelligence::anomaly::AnomalyEvent;
 use crate::intelligence::reliability::ReliabilityAssessment;
-use anyhow::{Context, Result, anyhow};
-
-use chrono::{DateTime, Utc};
-use sqlx::{PgPool, postgres::PgPoolOptions};
-
 use crate::intelligence::validator::ValidatorObservation;
 use crate::rpc::metrics::RpcObservation;
 
+use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 
+#[derive(Clone)]
 pub struct Database {
     pool: PgPool,
 }
@@ -23,10 +22,9 @@ impl Database {
             .await
             .context("Failed to connect to PostgreSQL")?;
 
-        // Resolve migrations from the Cargo project root.
-        let migrations_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let migrations_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("migrations");
 
-        // Load and execute migrations at runtime.
         let migrator = sqlx::migrate::Migrator::new(migrations_path)
             .await
             .context("Failed to load database migrations")?;
@@ -41,7 +39,10 @@ impl Database {
         Ok(Self { pool })
     }
 
-    pub async fn save_rpc_observations(&self, observations: &[RpcObservation]) -> Result<()> {
+    pub async fn save_rpc_observations(
+        &self,
+        observations: &[RpcObservation],
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
 
         for observation in observations {
@@ -87,7 +88,6 @@ impl Database {
         let slot_index = i64::try_from(slot_index)?;
 
         let current_validators = i32::try_from(current_validators)?;
-
         let delinquent_validators = i32::try_from(delinquent_validators)?;
 
         sqlx::query(
@@ -124,15 +124,10 @@ impl Database {
 
         for validator in validators {
             let activated_stake = i64::try_from(validator.activated_stake)?;
-
             let last_vote = i64::try_from(validator.last_vote)?;
-
             let root_slot = i64::try_from(validator.root_slot)?;
-
             let assigned_slots = i64::try_from(validator.assigned_slots)?;
-
             let produced_blocks = i64::try_from(validator.produced_blocks)?;
-
             let missing_slots = i64::try_from(validator.missing_slots)?;
 
             sqlx::query(
@@ -172,15 +167,114 @@ impl Database {
 
         Ok(())
     }
-    pub async fn agent_batch_exists(&self, agent_id: &str, batch_id: &str) -> Result<bool> {
+
+    pub async fn save_geyser_slot_event(
+        &self,
+        agent_id: &str,
+        slot: u64,
+        parent_slot: Option<u64>,
+        commitment_status: i32,
+        dead_error: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            r#"
+            INSERT INTO geyser_slot_events (
+                received_at,
+                agent_id,
+                slot,
+                parent_slot,
+                commitment_status,
+                dead_error
+            )
+            VALUES (NOW(), $1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(agent_id)
+        .bind(i64::try_from(slot)?)
+        .bind(
+            parent_slot
+                .map(i64::try_from)
+                .transpose()?,
+        )
+        .bind(commitment_status)
+        .bind(dead_error)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn record_agent_heartbeat(
+        &self,
+        agent_id: &str,
+        region: &str,
+        version: &str,
+        heartbeat_at: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query(
+            r#"
+            INSERT INTO agent_status (
+                agent_id,
+                region,
+                version,
+                first_seen_at,
+                last_seen_at,
+                last_heartbeat_at,
+                status
+            )
+            VALUES ($1, $2, $3, $4, $4, $4, 'online')
+            ON CONFLICT (agent_id) DO UPDATE SET
+                region = EXCLUDED.region,
+                version = EXCLUDED.version,
+                last_seen_at = EXCLUDED.last_seen_at,
+                last_heartbeat_at = EXCLUDED.last_heartbeat_at,
+                status = 'online'
+            "#,
+        )
+        .bind(agent_id)
+        .bind(region)
+        .bind(version)
+        .bind(heartbeat_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn mark_stale_agents(
+        &self,
+        stale_after_seconds: i64,
+    ) -> Result<u64> {
+        let result = sqlx::query(
+            r#"
+            UPDATE agent_status
+            SET status = 'offline'
+            WHERE last_heartbeat_at <
+                NOW() - make_interval(secs => $1)
+              AND status <> 'offline'
+            "#,
+        )
+        .bind(stale_after_seconds as f64)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
+    pub async fn agent_batch_exists(
+        &self,
+        agent_id: &str,
+        batch_id: &str,
+    ) -> Result<bool> {
         let exists = sqlx::query_scalar::<_, bool>(
             r#"
-        SELECT EXISTS (
-            SELECT 1
-            FROM agent_batches
-            WHERE agent_id = $1 AND batch_id = $2
-        )
-        "#,
+            SELECT EXISTS (
+                SELECT 1
+                FROM agent_batches
+                WHERE agent_id = $1
+                  AND batch_id = $2
+            )
+            "#,
         )
         .bind(agent_id)
         .bind(batch_id)
@@ -196,39 +290,35 @@ impl Database {
         batch_id: &str,
         region: &str,
         observed_at: DateTime<Utc>,
-
         current_slot: u64,
         epoch: u64,
         slot_index: u64,
         block_height: u64,
-
         current_validators: usize,
         delinquent_validators: usize,
-
         validators: &[ValidatorObservation],
         rpc_observations: &[RpcObservation],
-
+        agave_metrics: &[AgaveMetricSample],
         assessments: &[ReliabilityAssessment],
         anomalies: &[AnomalyEvent],
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
 
-        // The database constraint is the final protection against
-        // two copies of the same batch being committed concurrently.
         let inserted = sqlx::query_scalar::<_, String>(
             r#"
-        INSERT INTO agent_batches (
-            agent_id,
-            batch_id,
-            region,
-            observed_at,
-            validator_count,
-            rpc_observation_count
-        )
-        VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (agent_id, batch_id) DO NOTHING
-        RETURNING batch_id
-        "#,
+            INSERT INTO agent_batches (
+                agent_id,
+                batch_id,
+                region,
+                observed_at,
+                validator_count,
+                rpc_observation_count,
+                agave_metric_count
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (agent_id, batch_id) DO NOTHING
+            RETURNING batch_id
+            "#,
         )
         .bind(agent_id)
         .bind(batch_id)
@@ -236,10 +326,10 @@ impl Database {
         .bind(observed_at)
         .bind(i32::try_from(validators.len())?)
         .bind(i32::try_from(rpc_observations.len())?)
+        .bind(i32::try_from(agave_metrics.len())?)
         .fetch_optional(&mut *tx)
         .await?;
 
-        // Already received and committed.
         if inserted.is_none() {
             tx.rollback().await?;
             return Ok(false);
@@ -253,21 +343,21 @@ impl Database {
         let current_validators = i32::try_from(current_validators)?;
         let delinquent_validators = i32::try_from(delinquent_validators)?;
 
-        // 1. Save the cluster snapshot.
+        // 1. Save cluster snapshot.
         sqlx::query(
             r#"
-        INSERT INTO cluster_snapshots (
-            timestamp,
-            agent_id,
-            current_slot,
-            epoch,
-            slot_index,
-            block_height,
-            current_vote_accounts,
-            delinquent_vote_accounts
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        "#,
+            INSERT INTO cluster_snapshots (
+                timestamp,
+                agent_id,
+                current_slot,
+                epoch,
+                slot_index,
+                block_height,
+                current_vote_accounts,
+                delinquent_vote_accounts
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
         )
         .bind(observed_at)
         .bind(agent_id)
@@ -280,21 +370,21 @@ impl Database {
         .execute(&mut *tx)
         .await?;
 
-        // 2. Save all RPC observations.
+        // 2. Save RPC observations.
         for observation in rpc_observations {
             sqlx::query(
                 r#"
-            INSERT INTO rpc_observations (
-                timestamp,
-                agent_id,
-                endpoint,
-                method,
-                latency_ms,
-                success,
-                error_message
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            "#,
+                INSERT INTO rpc_observations (
+                    timestamp,
+                    agent_id,
+                    endpoint,
+                    method,
+                    latency_ms,
+                    success,
+                    error_message
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                "#,
             )
             .bind(observation.timestamp)
             .bind(agent_id)
@@ -307,26 +397,51 @@ impl Database {
             .await?;
         }
 
-        // 3. Save validator observations.
+        // 3. Save Agave / Prometheus metrics.
+        for sample in agave_metrics {
+            sqlx::query(
+                r#"
+                INSERT INTO agave_metric_samples (
+                    observed_at,
+                    agent_id,
+                    endpoint,
+                    metric_name,
+                    labels,
+                    value
+                )
+                VALUES ($1, $2, $3, $4, $5, $6)
+                "#,
+            )
+            .bind(sample.observed_at)
+            .bind(agent_id)
+            .bind(&sample.endpoint)
+            .bind(&sample.metric_name)
+            .bind(&sample.labels)
+            .bind(sample.value)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // 4. Save validator observations.
         for validator in validators {
             sqlx::query(
                 r#"
-            INSERT INTO validator_observations (
-                timestamp,
-                agent_id,
-                identity,
-                vote_account,
-                activated_stake,
-                commission,
-                last_vote,
-                root_slot,
-                assigned_slots,
-                produced_blocks,
-                missing_slots,
-                production_rate
-            )
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-            "#,
+                INSERT INTO validator_observations (
+                    timestamp,
+                    agent_id,
+                    identity,
+                    vote_account,
+                    activated_stake,
+                    commission,
+                    last_vote,
+                    root_slot,
+                    assigned_slots,
+                    produced_blocks,
+                    missing_slots,
+                    production_rate
+                )
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                "#,
             )
             .bind(observed_at)
             .bind(agent_id)
@@ -344,23 +459,23 @@ impl Database {
             .await?;
         }
 
-        // 4. Save the reliability scores.
+        // 5. Save reliability scores.
         for assessment in assessments {
             sqlx::query(
                 r#"
-            INSERT INTO validator_reliability_scores (
-                timestamp,
-                agent_id,
-                identity,
-                score,
-                production_score,
-                vote_freshness_score,
-                root_freshness_score,
-                vote_lag_slots,
-                root_lag_slots
-            )
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-            "#,
+                INSERT INTO validator_reliability_scores (
+                    timestamp,
+                    agent_id,
+                    identity,
+                    score,
+                    production_score,
+                    vote_freshness_score,
+                    root_freshness_score,
+                    vote_lag_slots,
+                    root_lag_slots
+                )
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                "#,
             )
             .bind(observed_at)
             .bind(agent_id)
@@ -375,22 +490,22 @@ impl Database {
             .await?;
         }
 
-        // 5. Save detected anomaly events.
+        // 6. Save anomalies.
         for anomaly in anomalies {
             sqlx::query(
                 r#"
-            INSERT INTO anomaly_events (
-                occurred_at,
-                agent_id,
-                source,
-                entity,
-                code,
-                severity,
-                message,
-                value
-            )
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-            "#,
+                INSERT INTO anomaly_events (
+                    occurred_at,
+                    agent_id,
+                    source,
+                    entity,
+                    code,
+                    severity,
+                    message,
+                    value
+                )
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                "#,
             )
             .bind(observed_at)
             .bind(agent_id)
@@ -404,11 +519,11 @@ impl Database {
             .await?;
         }
 
-        // Commit the batch and all its related records together.
         tx.commit().await?;
 
         Ok(true)
     }
+
     pub async fn get_validator_history(
         &self,
         identity: &str,
@@ -441,7 +556,9 @@ impl Database {
         Ok(rows)
     }
 
-    pub async fn get_rpc_summary(&self) -> Result<Vec<RpcSummaryRow>> {
+    pub async fn get_rpc_summary(
+        &self,
+    ) -> Result<Vec<RpcSummaryRow>> {
         let rows = sqlx::query_as::<_, RpcSummaryRow>(
             r#"
             SELECT
@@ -465,27 +582,12 @@ impl Database {
 
         Ok(rows)
     }
-}
 
-#[derive(Debug,Serialize, sqlx::FromRow)]
-pub struct ValidatorHistoryRow {
-    pub timestamp: DateTime<Utc>,
-    pub identity: String,
-    pub assigned_slots: i64,
-    pub produced_blocks: i64,
-    pub missing_slots: i64,
-    pub production_rate: Option<f64>,
-}
+    // ---------------------------------------------------------
+    // Axum dashboard queries
+    // ---------------------------------------------------------
 
-#[derive(Debug,Serialize, sqlx::FromRow)]
-pub struct RpcSummaryRow {
-    pub endpoint: String,
-    pub method: String,
-    pub total_requests: i64,
-    pub successful_requests: i64,
-    pub failed_requests: i64,
-    pub average_latency_ms: Option<f64>,
-        pub async fn get_dashboard_summary(
+    pub async fn get_dashboard_summary(
         &self,
     ) -> Result<serde_json::Value> {
         let latest_cluster = sqlx::query(
@@ -562,7 +664,7 @@ pub struct RpcSummaryRow {
 
         let cluster = if let Some(row) = latest_cluster {
             serde_json::json!({
-                "timestamp": row.try_get::<chrono::DateTime<Utc>, _>("timestamp")?,
+                "timestamp": row.try_get::<DateTime<Utc>, _>("timestamp")?,
                 "agent_id": row.try_get::<String, _>("agent_id")?,
                 "current_slot": row.try_get::<i64, _>("current_slot")?,
                 "epoch": row.try_get::<i64, _>("epoch")?,
@@ -683,9 +785,8 @@ pub struct RpcSummaryRow {
         Ok(rows)
     }
 
-    // An incident is currently an aggregation of similar anomaly
-    // events for the same entity and anomaly code during the last day.
-    // This is a first-pass grouping, not a human-confirmed incident.
+    // A first-pass grouping of anomaly events.
+    // These are not yet human-confirmed incidents.
     pub async fn get_incidents(
         &self,
         limit: i64,
@@ -724,17 +825,22 @@ pub struct RpcSummaryRow {
         &self,
         hours: i64,
     ) -> Result<Vec<MetricTimeseriesRow>> {
+        let hours = i32::try_from(hours)?;
+
         let rows = sqlx::query_as::<_, MetricTimeseriesRow>(
             r#"
             SELECT
-                time_bucket(INTERVAL '5 minutes', timestamp) AS bucket,
+                time_bucket(
+                    INTERVAL '5 minutes',
+                    timestamp
+                ) AS bucket,
                 MAX(current_slot)::BIGINT AS current_slot,
                 AVG(current_vote_accounts)::DOUBLE PRECISION
                     AS average_vote_accounts,
                 AVG(delinquent_vote_accounts)::DOUBLE PRECISION
                     AS average_delinquent_vote_accounts
             FROM cluster_snapshots
-            WHERE timestamp >= NOW() - ($1 * INTERVAL '1 hour')
+            WHERE timestamp >= NOW() - make_interval(hours => $1)
             GROUP BY bucket
             ORDER BY bucket ASC
             "#,
@@ -746,6 +852,32 @@ pub struct RpcSummaryRow {
         Ok(rows)
     }
 }
+
+// -------------------------------------------------------------
+// API response structures
+// These must remain OUTSIDE impl Database.
+// -------------------------------------------------------------
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ValidatorHistoryRow {
+    pub timestamp: DateTime<Utc>,
+    pub identity: String,
+    pub assigned_slots: i64,
+    pub produced_blocks: i64,
+    pub missing_slots: i64,
+    pub production_rate: Option<f64>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct RpcSummaryRow {
+    pub endpoint: String,
+    pub method: String,
+    pub total_requests: i64,
+    pub successful_requests: i64,
+    pub failed_requests: i64,
+    pub average_latency_ms: Option<f64>,
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct AgentStatusApiRow {
     pub agent_id: String,
@@ -806,4 +938,3 @@ pub struct MetricTimeseriesRow {
     pub average_vote_accounts: Option<f64>,
     pub average_delinquent_vote_accounts: Option<f64>,
 }
-
