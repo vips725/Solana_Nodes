@@ -485,4 +485,325 @@ pub struct RpcSummaryRow {
     pub successful_requests: i64,
     pub failed_requests: i64,
     pub average_latency_ms: Option<f64>,
+        pub async fn get_dashboard_summary(
+        &self,
+    ) -> Result<serde_json::Value> {
+        let latest_cluster = sqlx::query(
+            r#"
+            SELECT
+                timestamp,
+                agent_id,
+                current_slot,
+                epoch,
+                slot_index,
+                block_height,
+                current_vote_accounts,
+                delinquent_vote_accounts
+            FROM cluster_snapshots
+            ORDER BY timestamp DESC
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let online_agents: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_status WHERE status = 'online'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let total_agents: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_status",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let validator_count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(DISTINCT identity)
+            FROM validator_observations
+            WHERE timestamp >= NOW() - INTERVAL '15 minutes'
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let mean_reliability: Option<f64> = sqlx::query_scalar(
+            r#"
+            SELECT AVG(score)::DOUBLE PRECISION
+            FROM validator_reliability_scores
+            WHERE timestamp >= NOW() - INTERVAL '1 hour'
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let recent_anomalies: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM anomaly_events
+            WHERE occurred_at >= NOW() - INTERVAL '24 hours'
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let critical_anomalies: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM anomaly_events
+            WHERE severity = 'critical'
+              AND occurred_at >= NOW() - INTERVAL '24 hours'
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let cluster = if let Some(row) = latest_cluster {
+            serde_json::json!({
+                "timestamp": row.try_get::<chrono::DateTime<Utc>, _>("timestamp")?,
+                "agent_id": row.try_get::<String, _>("agent_id")?,
+                "current_slot": row.try_get::<i64, _>("current_slot")?,
+                "epoch": row.try_get::<i64, _>("epoch")?,
+                "slot_index": row.try_get::<i64, _>("slot_index")?,
+                "block_height": row.try_get::<i64, _>("block_height")?,
+                "current_vote_accounts": row.try_get::<i32, _>("current_vote_accounts")?,
+                "delinquent_vote_accounts": row.try_get::<i32, _>("delinquent_vote_accounts")?
+            })
+        } else {
+            serde_json::Value::Null
+        };
+
+        Ok(serde_json::json!({
+            "online_agents": online_agents,
+            "total_agents": total_agents,
+            "validator_count": validator_count,
+            "mean_reliability": mean_reliability,
+            "recent_anomalies": recent_anomalies,
+            "critical_anomalies": critical_anomalies,
+            "cluster": cluster
+        }))
+    }
+
+    pub async fn get_agents(
+        &self,
+    ) -> Result<Vec<AgentStatusApiRow>> {
+        let rows = sqlx::query_as::<_, AgentStatusApiRow>(
+            r#"
+            SELECT
+                agent_id,
+                region,
+                version,
+                first_seen_at,
+                last_seen_at,
+                last_heartbeat_at,
+                status
+            FROM agent_status
+            ORDER BY last_heartbeat_at DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
+    pub async fn get_latest_validators(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<ValidatorApiRow>> {
+        let rows = sqlx::query_as::<_, ValidatorApiRow>(
+            r#"
+            SELECT *
+            FROM (
+                SELECT DISTINCT ON (v.identity)
+                    v.timestamp,
+                    v.agent_id,
+                    v.identity,
+                    v.vote_account,
+                    v.activated_stake,
+                    v.commission,
+                    v.last_vote,
+                    v.root_slot,
+                    v.assigned_slots,
+                    v.produced_blocks,
+                    v.missing_slots,
+                    v.production_rate,
+                    score.reliability_score
+                FROM validator_observations v
+                LEFT JOIN LATERAL (
+                    SELECT s.score AS reliability_score
+                    FROM validator_reliability_scores s
+                    WHERE s.identity = v.identity
+                    ORDER BY s.timestamp DESC
+                    LIMIT 1
+                ) score ON TRUE
+                ORDER BY v.identity, v.timestamp DESC
+            ) latest
+            ORDER BY reliability_score ASC NULLS LAST, timestamp DESC
+            LIMIT $1
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
+    pub async fn get_anomalies(
+        &self,
+        limit: i64,
+        severity: Option<&str>,
+    ) -> Result<Vec<AnomalyApiRow>> {
+        let rows = sqlx::query_as::<_, AnomalyApiRow>(
+            r#"
+            SELECT
+                id,
+                occurred_at,
+                agent_id,
+                source,
+                entity,
+                code,
+                severity,
+                message,
+                value
+            FROM anomaly_events
+            WHERE ($1::TEXT IS NULL OR severity = $1)
+            ORDER BY occurred_at DESC
+            LIMIT $2
+            "#,
+        )
+        .bind(severity)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
+    // An incident is currently an aggregation of similar anomaly
+    // events for the same entity and anomaly code during the last day.
+    // This is a first-pass grouping, not a human-confirmed incident.
+    pub async fn get_incidents(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<IncidentApiRow>> {
+        let rows = sqlx::query_as::<_, IncidentApiRow>(
+            r#"
+            SELECT
+                entity,
+                code,
+                CASE
+                    WHEN BOOL_OR(severity = 'critical') THEN 'critical'
+                    WHEN BOOL_OR(severity = 'warning') THEN 'warning'
+                    ELSE 'info'
+                END AS severity,
+                COUNT(*)::BIGINT AS event_count,
+                COUNT(DISTINCT agent_id)::BIGINT AS reporter_count,
+                MIN(occurred_at) AS first_seen,
+                MAX(occurred_at) AS last_seen,
+                (ARRAY_AGG(message ORDER BY occurred_at DESC))[1]
+                    AS latest_message
+            FROM anomaly_events
+            WHERE occurred_at >= NOW() - INTERVAL '24 hours'
+            GROUP BY entity, code
+            ORDER BY MAX(occurred_at) DESC
+            LIMIT $1
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
+    }
+
+    pub async fn get_metrics_timeseries(
+        &self,
+        hours: i64,
+    ) -> Result<Vec<MetricTimeseriesRow>> {
+        let rows = sqlx::query_as::<_, MetricTimeseriesRow>(
+            r#"
+            SELECT
+                time_bucket(INTERVAL '5 minutes', timestamp) AS bucket,
+                MAX(current_slot)::BIGINT AS current_slot,
+                AVG(current_vote_accounts)::DOUBLE PRECISION
+                    AS average_vote_accounts,
+                AVG(delinquent_vote_accounts)::DOUBLE PRECISION
+                    AS average_delinquent_vote_accounts
+            FROM cluster_snapshots
+            WHERE timestamp >= NOW() - ($1 * INTERVAL '1 hour')
+            GROUP BY bucket
+            ORDER BY bucket ASC
+            "#,
+        )
+        .bind(hours)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
+    }
 }
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AgentStatusApiRow {
+    pub agent_id: String,
+    pub region: String,
+    pub version: String,
+    pub first_seen_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+    pub last_heartbeat_at: DateTime<Utc>,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ValidatorApiRow {
+    pub timestamp: DateTime<Utc>,
+    pub agent_id: String,
+    pub identity: String,
+    pub vote_account: String,
+    pub activated_stake: i64,
+    pub commission: i32,
+    pub last_vote: i64,
+    pub root_slot: i64,
+    pub assigned_slots: i64,
+    pub produced_blocks: i64,
+    pub missing_slots: i64,
+    pub production_rate: Option<f64>,
+    pub reliability_score: Option<f64>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AnomalyApiRow {
+    pub id: i64,
+    pub occurred_at: DateTime<Utc>,
+    pub agent_id: String,
+    pub source: String,
+    pub entity: String,
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub value: Option<f64>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct IncidentApiRow {
+    pub entity: String,
+    pub code: String,
+    pub severity: String,
+    pub event_count: i64,
+    pub reporter_count: i64,
+    pub first_seen: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub latest_message: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct MetricTimeseriesRow {
+    pub bucket: DateTime<Utc>,
+    pub current_slot: i64,
+    pub average_vote_accounts: Option<f64>,
+    pub average_delinquent_vote_accounts: Option<f64>,
+}
+
