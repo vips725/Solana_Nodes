@@ -467,7 +467,7 @@ impl Database {
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug,Serialize, sqlx::FromRow)]
 pub struct ValidatorHistoryRow {
     pub timestamp: DateTime<Utc>,
     pub identity: String,
@@ -477,7 +477,7 @@ pub struct ValidatorHistoryRow {
     pub production_rate: Option<f64>,
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug,Serialize, sqlx::FromRow)]
 pub struct RpcSummaryRow {
     pub endpoint: String,
     pub method: String,
