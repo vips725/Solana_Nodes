@@ -1,0 +1,258 @@
+use std::{env, sync::Arc};
+
+use anyhow::{Context, Result};
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{Request, StatusCode, header::AUTHORIZATION},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json,
+    Router,
+};
+use serde::Deserialize;
+use serde_json::json;
+use subtle::ConstantTimeEq;
+use tower_http::cors::CorsLayer;
+
+use crate::storage::postgres::Database;
+
+#[derive(Clone)]
+struct ApiState {
+    database: Database,
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct AnomalyQuery {
+    limit: Option<i64>,
+    severity: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MetricsQuery {
+    hours: Option<i64>,
+}
+
+fn internal_error(error: anyhow::Error) -> (StatusCode, String) {
+    eprintln!("HTTP API database error: {error:#}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal server error".to_string(),
+    )
+}
+
+async fn authenticate(
+    State(expected_key): State<Arc<String>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let supplied_key = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+
+    let authenticated = supplied_key
+        .map(|supplied| {
+            bool::from(
+                supplied
+                    .as_bytes()
+                    .ct_eq(expected_key.as_bytes()),
+            )
+        })
+        .unwrap_or(false);
+
+    if !authenticated {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "Missing or invalid API key"
+            })),
+        )
+            .into_response();
+    }
+
+    next.run(request).await
+}
+
+// Public liveness endpoint. This tells clients the HTTP process is responding.
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "solana-validator-reliability-api"
+    }))
+}
+
+async fn dashboard_summary(
+    State(state): State<ApiState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let result = state
+        .database
+        .get_dashboard_summary()
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn list_agents(
+    State(state): State<ApiState>,
+) -> Result<Json<Vec<crate::storage::postgres::AgentStatusApiRow>>, (StatusCode, String)> {
+    let result = state
+        .database
+        .get_agents()
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn list_validators(
+    State(state): State<ApiState>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Vec<crate::storage::postgres::ValidatorApiRow>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let result = state
+        .database
+        .get_latest_validators(limit)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn list_anomalies(
+    State(state): State<ApiState>,
+    Query(query): Query<AnomalyQuery>,
+) -> Result<Json<Vec<crate::storage::postgres::AnomalyApiRow>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let severity = query
+        .severity
+        .filter(|value| !value.trim().is_empty());
+
+    let result = state
+        .database
+        .get_anomalies(limit, severity.as_deref())
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn list_incidents(
+    State(state): State<ApiState>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Vec<crate::storage::postgres::IncidentApiRow>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let result = state
+        .database
+        .get_incidents(limit)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn rpc_summary(
+    State(state): State<ApiState>,
+) -> Result<Json<Vec<crate::storage::postgres::RpcSummaryRow>>, (StatusCode, String)> {
+    let result = state
+        .database
+        .get_rpc_summary()
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn validator_history(
+    State(state): State<ApiState>,
+    Path(identity): Path<String>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Vec<crate::storage::postgres::ValidatorHistoryRow>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+
+    let result = state
+        .database
+        .get_validator_history(&identity, limit)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+async fn metrics_timeseries(
+    State(state): State<ApiState>,
+    Query(query): Query<MetricsQuery>,
+) -> Result<Json<Vec<crate::storage::postgres::MetricTimeseriesRow>>, (StatusCode, String)> {
+    let hours = query.hours.unwrap_or(24).clamp(1, 168);
+
+    let result = state
+        .database
+        .get_metrics_timeseries(hours)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(result))
+}
+
+pub async fn run_api(database: Database) -> Result<()> {
+    let bind_address = env::var("HTTP_BIND_ADDR")
+        .unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+
+    let api_key = env::var("API_KEY")
+        .unwrap_or_else(|_| "change-this-development-api-key".to_string());
+
+    if api_key == "change-this-development-api-key" {
+        eprintln!(
+            "WARNING: API_KEY is using the development default. \
+             Set a strong API_KEY before exposing this API."
+        );
+    }
+
+    let state = ApiState { database };
+
+    // Everything in this router, except /api/health, requires a Bearer token.
+    let protected_routes = Router::new()
+        .route("/dashboard/summary", get(dashboard_summary))
+        .route("/agents", get(list_agents))
+        .route("/validators", get(list_validators))
+        .route("/validators/{identity}/history", get(validator_history))
+        .route("/anomalies", get(list_anomalies))
+        .route("/incidents", get(list_incidents))
+        .route("/rpc/summary", get(rpc_summary))
+        .route("/metrics/timeseries", get(metrics_timeseries))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::new(api_key),
+            authenticate,
+        ))
+        .with_state(state);
+
+    let app = Router::new()
+        .route("/api/health", get(health))
+        .nest("/api", protected_routes)
+        // Convenient for local Vite development.
+        // Restrict allowed origins before deploying publicly.
+        .layer(CorsLayer::permissive());
+
+    let listener = tokio::net::TcpListener::bind(&bind_address)
+        .await
+        .with_context(|| format!("Could not bind HTTP API to {bind_address}"))?;
+
+    println!("Axum REST API listening on http://{bind_address}");
+
+    axum::serve(listener, app)
+        .await
+        .context("Axum HTTP server failed")?;
+
+    Ok(())
+}
