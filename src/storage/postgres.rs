@@ -8,6 +8,9 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use crate::intelligence::validator::ValidatorObservation;
 use crate::rpc::metrics::RpcObservation;
 
+use serde::Serialize;
+use sqlx::Row;
+
 pub struct Database {
     pool: PgPool,
 }
