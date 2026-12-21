@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 
 use crate::collectors;
-use crate::rpc::client::RpcClient;
+use crate::rpc::pool::RpcPool;
 
 // ====================================
 // VALIDATOR PRODUCTION OBSERVATION
@@ -50,7 +50,7 @@ pub struct TelemetrySnapshot {
 // ====================================
 
 pub async fn collect_snapshot(
-    rpc: &RpcClient,
+    rpc: &RpcPool,
 ) -> Result<TelemetrySnapshot> {
 
     // 1. Cluster information

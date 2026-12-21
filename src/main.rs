@@ -3,6 +3,7 @@ mod intelligence;
 mod rpc;
 mod storage;
 mod transport;
+pub mod monitoring;
 
 use anyhow::{Result, anyhow};
 use std::env;
@@ -33,7 +34,9 @@ async fn main() -> Result<()> {
         }
 
         _ => {
-            return Err(anyhow!("Invalid APP_MODE. Use 'server', 'agent', or 'geyser'."));
+            return Err(anyhow!(
+                "Invalid APP_MODE. Use 'server', 'agent', or 'geyser'."
+            ));
         }
     }
 

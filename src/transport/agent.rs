@@ -6,11 +6,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use tonic::Request;
 
-use crate::collectors::cluster::{
-    get_block_production,
-    get_current_slot,
-    get_epoch_info,
-};
+use crate::collectors::cluster::{get_block_production, get_current_slot, get_epoch_info};
 use crate::collectors::prometheus::scrape_endpoints;
 use crate::collectors::validators::get_vote_accounts;
 use crate::intelligence::validator::analyse_validators;
@@ -18,12 +14,8 @@ use crate::rpc::pool::RpcPool;
 use crate::storage::outbox::DurableOutbox;
 
 use crate::transport::proto::monitoring::{
-    AgentHeartbeat,
-    AgaveMetricSample as ProtoAgaveMetricSample,
-    ClusterSnapshot,
-    ObservationBatch,
-    RpcObservation as ProtoRpcObservation,
-    ValidatorObservation as ProtoValidatorObservation,
+    AgaveMetricSample as ProtoAgaveMetricSample, AgentHeartbeat, ClusterSnapshot, ObservationBatch,
+    RpcObservation as ProtoRpcObservation, ValidatorObservation as ProtoValidatorObservation,
     monitoring_ingestor_client::MonitoringIngestorClient,
 };
 
@@ -32,14 +24,12 @@ const HEARTBEAT_INTERVAL_SECONDS: u64 = 15;
 const MAX_PENDING_BATCHES: usize = 1_000;
 
 pub async fn run_agent() -> Result<()> {
-    let agent_id = env::var("AGENT_ID")
-        .context("AGENT_ID must be configured for every agent")?;
+    let agent_id = env::var("AGENT_ID").context("AGENT_ID must be configured for every agent")?;
 
-    let region = env::var("AGENT_REGION")
-        .unwrap_or_else(|_| "local-dev".to_string());
+    let region = env::var("AGENT_REGION").unwrap_or_else(|_| "local-dev".to_string());
 
-    let grpc_endpoint = env::var("GRPC_ENDPOINT")
-        .unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
+    let grpc_endpoint =
+        env::var("GRPC_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
 
     let rpc_urls = env::var("RPC_ENDPOINTS")
         .context("RPC_ENDPOINTS is missing")?
@@ -55,10 +45,7 @@ pub async fn run_agent() -> Result<()> {
     let safe_agent_id: String = agent_id
         .chars()
         .map(|character| {
-            if character.is_ascii_alphanumeric()
-                || character == '-'
-                || character == '_'
-            {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
                 character
             } else {
                 '_'
@@ -66,37 +53,27 @@ pub async fn run_agent() -> Result<()> {
         })
         .collect();
 
-    let outbox_path = env::var("OUTBOX_PATH")
-        .unwrap_or_else(|_| {
-            format!("data/{safe_agent_id}.sqlite")
-        });
+    let outbox_path =
+        env::var("OUTBOX_PATH").unwrap_or_else(|_| format!("data/{safe_agent_id}.sqlite"));
 
     // Open the durable local batch queue.
     let outbox = DurableOutbox::connect(&outbox_path).await?;
 
     // Create the gRPC channel.
-    let channel = tonic::transport::Endpoint::from_shared(
-        grpc_endpoint.clone(),
-    )?
-    .connect_lazy();
+    let channel = tonic::transport::Endpoint::from_shared(grpc_endpoint.clone())?.connect_lazy();
 
     let mut client = MonitoringIngestorClient::new(channel.clone());
 
     // Run heartbeats independently of batch collection and delivery.
-    let mut heartbeat_client =
-        MonitoringIngestorClient::new(channel);
+    let mut heartbeat_client = MonitoringIngestorClient::new(channel);
 
     let heartbeat_agent_id = agent_id.clone();
     let heartbeat_region = region.clone();
 
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(
-            Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS),
-        );
+        let mut ticker = tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS));
 
-        ticker.set_missed_tick_behavior(
-            tokio::time::MissedTickBehavior::Skip,
-        );
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             ticker.tick().await;
@@ -108,26 +85,17 @@ pub async fn run_agent() -> Result<()> {
                 sent_at_unix_ms: Utc::now().timestamp_millis(),
             };
 
-            match heartbeat_client
-                .heartbeat(Request::new(heartbeat))
-                .await
-            {
+            match heartbeat_client.heartbeat(Request::new(heartbeat)).await {
                 Ok(response) => {
                     let inner = response.into_inner();
                     if inner.accepted {
-                        println!(
-                            "Heartbeat acknowledged: {heartbeat_agent_id}"
-                        );
+                        println!("Heartbeat acknowledged: {heartbeat_agent_id}");
                     } else {
-                        eprintln!(
-                            "Heartbeat rejected: {heartbeat_agent_id}"
-                        );
+                        eprintln!("Heartbeat rejected: {heartbeat_agent_id}");
                     }
                 }
                 Err(error) => {
-                    eprintln!(
-                        "Heartbeat failed for {heartbeat_agent_id}: {error}"
-                    );
+                    eprintln!("Heartbeat failed for {heartbeat_agent_id}: {error}");
                 }
             }
         }
@@ -135,9 +103,7 @@ pub async fn run_agent() -> Result<()> {
 
     let sequence = AtomicU64::new(1);
 
-    let mut interval = tokio::time::interval(
-        Duration::from_secs(COLLECTION_INTERVAL_SECONDS),
-    );
+    let mut interval = tokio::time::interval(Duration::from_secs(COLLECTION_INTERVAL_SECONDS));
 
     println!("Monitoring agent started.");
     println!("Agent ID: {agent_id}");
@@ -157,37 +123,20 @@ pub async fn run_agent() -> Result<()> {
         let pending_count = outbox.pending_count(&agent_id).await?;
 
         if pending_count < MAX_PENDING_BATCHES {
-            match collect_batch(
-                &rpc,
-                &agent_id,
-                &region,
-                &sequence,
-            )
-            .await
-            {
-                Ok(batch) => {
-                    match outbox.enqueue(&batch).await {
-                        Ok(true) => {
-                            println!(
-                                "Batch persisted locally: {}",
-                                batch.batch_id
-                            );
-                        }
-
-                        Ok(false) => {
-                            println!(
-                                "Batch already exists in outbox: {}",
-                                batch.batch_id
-                            );
-                        }
-
-                        Err(error) => {
-                            eprintln!(
-                                "Could not persist batch locally: {error:#}"
-                            );
-                        }
+            match collect_batch(&rpc, &agent_id, &region, &sequence).await {
+                Ok(batch) => match outbox.enqueue(&batch).await {
+                    Ok(true) => {
+                        println!("Batch persisted locally: {}", batch.batch_id);
                     }
-                }
+
+                    Ok(false) => {
+                        println!("Batch already exists in outbox: {}", batch.batch_id);
+                    }
+
+                    Err(error) => {
+                        eprintln!("Could not persist batch locally: {error:#}");
+                    }
+                },
 
                 Err(error) => {
                     eprintln!("Collection failed: {error:#}");
@@ -201,10 +150,7 @@ pub async fn run_agent() -> Result<()> {
         }
 
         // Step 2: Retrieve the oldest batch from SQLite.
-        let queued = match outbox
-            .next_pending_batch(&agent_id)
-            .await
-        {
+        let queued = match outbox.next_pending_batch(&agent_id).await {
             Ok(Some(queued)) => queued,
 
             Ok(None) => continue,
@@ -217,8 +163,7 @@ pub async fn run_agent() -> Result<()> {
 
         println!(
             "Sending batch {} (previous attempts: {})",
-            queued.batch.batch_id,
-            queued.attempts
+            queued.batch.batch_id, queued.attempts
         );
 
         // Step 3: Send the batch with bounded retries.
@@ -254,20 +199,12 @@ pub async fn run_agent() -> Result<()> {
                 Err(error) => {
                     last_error = error.to_string();
 
-                    eprintln!(
-                        "Delivery attempt {} failed: {}",
-                        attempt + 1,
-                        last_error
-                    );
+                    eprintln!("Delivery attempt {} failed: {}", attempt + 1, last_error);
 
                     if attempt < 2 {
-                        let delay_ms =
-                            250_u64 * 2_u64.pow(attempt);
+                        let delay_ms = 250_u64 * 2_u64.pow(attempt);
 
-                        tokio::time::sleep(
-                            Duration::from_millis(delay_ms),
-                        )
-                        .await;
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                     }
                 }
             }
@@ -277,15 +214,10 @@ pub async fn run_agent() -> Result<()> {
         if delivered {
             outbox.acknowledge(queued.id).await?;
 
-            println!(
-                "Batch removed from local outbox: {}",
-                queued.batch.batch_id
-            );
+            println!("Batch removed from local outbox: {}", queued.batch.batch_id);
         } else {
             // Failed batches remain on disk for the next cycle/restart.
-            outbox
-                .record_failure(queued.id, &last_error)
-                .await?;
+            outbox.record_failure(queued.id, &last_error).await?;
 
             eprintln!(
                 "Batch retained in SQLite for later retry: {}",
@@ -310,16 +242,14 @@ async fn collect_batch(
     let block_production = get_block_production(rpc).await?;
 
     // 3. Analyse validators locally.
-    let validators =
-        analyse_validators(&vote_accounts, &block_production);
+    let validators = analyse_validators(&vote_accounts, &block_production);
 
     // 4. Get RPC observations from this collection cycle.
     let rpc_observations = rpc.take_observations();
 
     let observed_at = Utc::now();
 
-    let sequence_number =
-        sequence.fetch_add(1, Ordering::Relaxed);
+    let sequence_number = sequence.fetch_add(1, Ordering::Relaxed);
 
     let batch_id = format!(
         "{}-{}-{}",
@@ -349,8 +279,7 @@ async fn collect_batch(
     let proto_rpc_observations = rpc_observations
         .into_iter()
         .map(|observation| ProtoRpcObservation {
-            timestamp_unix_ms:
-                observation.timestamp.timestamp_millis(),
+            timestamp_unix_ms: observation.timestamp.timestamp_millis(),
             endpoint: observation.endpoint,
             method: observation.method,
             latency_ms: observation.latency_ms,
@@ -377,8 +306,7 @@ async fn collect_batch(
     let proto_agave_metrics = agave_metrics
         .into_iter()
         .map(|sample| ProtoAgaveMetricSample {
-            timestamp_unix_ms:
-                sample.observed_at.timestamp_millis(),
+            timestamp_unix_ms: sample.observed_at.timestamp_millis(),
             endpoint: sample.endpoint,
             metric_name: sample.metric_name,
             labels: sample.labels,
@@ -399,15 +327,11 @@ async fn collect_batch(
             slot_index: epoch_info.slot_index,
             block_height: epoch_info.block_height,
 
-            current_vote_accounts: u32::try_from(
-                vote_accounts.current.len(),
-            )
-            .context("Too many current vote accounts")?,
+            current_vote_accounts: u32::try_from(vote_accounts.current.len())
+                .context("Too many current vote accounts")?,
 
-            delinquent_vote_accounts: u32::try_from(
-                vote_accounts.delinquent.len(),
-            )
-            .context("Too many delinquent vote accounts")?,
+            delinquent_vote_accounts: u32::try_from(vote_accounts.delinquent.len())
+                .context("Too many delinquent vote accounts")?,
         }),
 
         validators: proto_validators,

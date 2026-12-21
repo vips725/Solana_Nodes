@@ -12,11 +12,7 @@ pub struct CrossAgentCorrelator {
 }
 
 impl CrossAgentCorrelator {
-    pub fn observe(
-        &mut self,
-        agent_id: &str,
-        anomalies: &[AnomalyEvent],
-    ) -> Vec<AnomalyEvent> {
+    pub fn observe(&mut self, agent_id: &str, anomalies: &[AnomalyEvent]) -> Vec<AnomalyEvent> {
         let now = Instant::now();
         let window = Duration::from_secs(120);
         let mut correlated = Vec::new();
@@ -29,7 +25,8 @@ impl CrossAgentCorrelator {
             reports.insert(agent_id.to_string(), now);
 
             if reports.len() >= 2 {
-                let should_emit = self.last_emitted
+                let should_emit = self
+                    .last_emitted
                     .get(&key)
                     .map(|last| now.duration_since(*last) >= window)
                     .unwrap_or(true);

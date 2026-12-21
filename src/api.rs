@@ -2,14 +2,13 @@ use std::{env, sync::Arc};
 
 use anyhow::{Context, Result};
 use axum::{
+    Json, Router,
     body::Body,
     extract::{Path, Query, State},
     http::{Request, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
-    Json,
-    Router,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -59,13 +58,7 @@ async fn authenticate(
         .and_then(|value| value.strip_prefix("Bearer "));
 
     let authenticated = supplied_key
-        .map(|supplied| {
-            bool::from(
-                supplied
-                    .as_bytes()
-                    .ct_eq(expected_key.as_bytes()),
-            )
-        })
+        .map(|supplied| bool::from(supplied.as_bytes().ct_eq(expected_key.as_bytes())))
         .unwrap_or(false);
 
     if !authenticated {
@@ -104,11 +97,7 @@ async fn dashboard_summary(
 async fn list_agents(
     State(state): State<ApiState>,
 ) -> Result<Json<Vec<crate::storage::postgres::AgentStatusApiRow>>, (StatusCode, String)> {
-    let result = state
-        .database
-        .get_agents()
-        .await
-        .map_err(internal_error)?;
+    let result = state.database.get_agents().await.map_err(internal_error)?;
 
     Ok(Json(result))
 }
@@ -134,9 +123,7 @@ async fn list_anomalies(
 ) -> Result<Json<Vec<crate::storage::postgres::AnomalyApiRow>>, (StatusCode, String)> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
 
-    let severity = query
-        .severity
-        .filter(|value| !value.trim().is_empty());
+    let severity = query.severity.filter(|value| !value.trim().is_empty());
 
     let result = state
         .database
@@ -206,11 +193,10 @@ async fn metrics_timeseries(
 }
 
 pub async fn run_api(database: Database) -> Result<()> {
-    let bind_address = env::var("HTTP_BIND_ADDR")
-        .unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+    let bind_address = env::var("HTTP_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
 
-    let api_key = env::var("API_KEY")
-        .unwrap_or_else(|_| "change-this-development-api-key".to_string());
+    let api_key =
+        env::var("API_KEY").unwrap_or_else(|_| "change-this-development-api-key".to_string());
 
     if api_key == "change-this-development-api-key" {
         eprintln!(

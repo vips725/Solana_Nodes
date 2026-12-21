@@ -6,14 +6,8 @@ use chrono::Utc;
 use prost::Message;
 
 use sqlx::{
-    Row,
-    SqlitePool,
-    sqlite::{
-        SqliteConnectOptions,
-        SqliteJournalMode,
-        SqlitePoolOptions,
-        SqliteSynchronous,
-    },
+    Row, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 
 use crate::transport::proto::monitoring::ObservationBatch;
@@ -90,10 +84,7 @@ impl DurableOutbox {
     }
 
     // Save a Protobuf batch before attempting network delivery.
-    pub async fn enqueue(
-        &self,
-        batch: &ObservationBatch,
-    ) -> Result<bool> {
+    pub async fn enqueue(&self, batch: &ObservationBatch) -> Result<bool> {
         let payload = batch.encode_to_vec();
 
         let result = sqlx::query(
@@ -120,10 +111,7 @@ impl DurableOutbox {
     }
 
     // Retrieve the oldest pending batch.
-    pub async fn next_pending_batch(
-        &self,
-        agent_id: &str,
-    ) -> Result<Option<QueuedBatch>> {
+    pub async fn next_pending_batch(&self, agent_id: &str) -> Result<Option<QueuedBatch>> {
         let row = sqlx::query(
             r#"
             SELECT id, payload, attempts
@@ -157,10 +145,7 @@ impl DurableOutbox {
     }
 
     // Count queued batches for an agent.
-    pub async fn pending_count(
-        &self,
-        agent_id: &str,
-    ) -> Result<usize> {
+    pub async fn pending_count(&self, agent_id: &str) -> Result<usize> {
         let count: i64 = sqlx::query_scalar(
             r#"
             SELECT COUNT(*)
@@ -172,18 +157,12 @@ impl DurableOutbox {
         .fetch_one(&self.pool)
         .await?;
 
-        usize::try_from(count)
-            .context("Invalid pending outbox count")
+        usize::try_from(count).context("Invalid pending outbox count")
     }
 
     // Retain failed batches and record delivery attempts.
-    pub async fn record_failure(
-        &self,
-        id: i64,
-        error: &str,
-    ) -> Result<()> {
-        let last_error: String =
-            error.chars().take(2_000).collect();
+    pub async fn record_failure(&self, id: i64, error: &str) -> Result<()> {
+        let last_error: String = error.chars().take(2_000).collect();
 
         sqlx::query(
             r#"

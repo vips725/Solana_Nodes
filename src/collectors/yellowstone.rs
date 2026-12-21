@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use yellowstone_grpc_client::{ClientTlsConfig, GeyserGrpcClient};
 use yellowstone_grpc_proto::prelude::{
-    subscribe_update::UpdateOneof, CommitmentLevel, SubscribeRequest,
-    SubscribeRequestFilterSlots, SubscribeRequestPing,
+    CommitmentLevel, SubscribeRequest, SubscribeRequestFilterSlots, SubscribeRequestPing,
+    subscribe_update::UpdateOneof,
 };
 
 use crate::storage::postgres::Database;
@@ -22,14 +22,16 @@ pub async fn run_yellowstone_collector() -> Result<()> {
 
     let database = Database::connect(&database_url).await?;
 
-    let mut builder = GeyserGrpcClient::build_from_shared(endpoint.clone())?
-        .x_token(token)?;
+    let mut builder = GeyserGrpcClient::build_from_shared(endpoint.clone())?.x_token(token)?;
 
     if endpoint.starts_with("https://") {
         builder = builder.tls_config(ClientTlsConfig::new().with_native_roots())?;
     }
 
-    let mut client = builder.connect().await.context("Could not connect to Yellowstone Geyser")?;
+    let mut client = builder
+        .connect()
+        .await
+        .context("Could not connect to Yellowstone Geyser")?;
 
     let mut slots = HashMap::new();
     slots.insert(
@@ -71,9 +73,7 @@ pub async fn run_yellowstone_collector() -> Result<()> {
 
                 println!(
                     "Geyser slot stored: slot={} parent={:?} status={}",
-                    slot_update.slot,
-                    slot_update.parent,
-                    slot_update.status
+                    slot_update.slot, slot_update.parent, slot_update.status
                 );
             }
             Some(UpdateOneof::Ping(_)) => {

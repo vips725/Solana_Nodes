@@ -4,10 +4,10 @@ use crate::intelligence::reliability::ReliabilityAssessment;
 use crate::intelligence::validator::ValidatorObservation;
 use crate::rpc::metrics::RpcObservation;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{postgres::PgPoolOptions, PgPool, Row};
+use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 
 #[derive(Clone)]
 pub struct Database {
@@ -22,8 +22,7 @@ impl Database {
             .await
             .context("Failed to connect to PostgreSQL")?;
 
-        let migrations_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("migrations");
+        let migrations_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
 
         let migrator = sqlx::migrate::Migrator::new(migrations_path)
             .await
@@ -39,10 +38,7 @@ impl Database {
         Ok(Self { pool })
     }
 
-    pub async fn save_rpc_observations(
-        &self,
-        observations: &[RpcObservation],
-    ) -> Result<()> {
+    pub async fn save_rpc_observations(&self, observations: &[RpcObservation]) -> Result<()> {
         let mut tx = self.pool.begin().await?;
 
         for observation in observations {
@@ -191,11 +187,7 @@ impl Database {
         )
         .bind(agent_id)
         .bind(i64::try_from(slot)?)
-        .bind(
-            parent_slot
-                .map(i64::try_from)
-                .transpose()?,
-        )
+        .bind(parent_slot.map(i64::try_from).transpose()?)
         .bind(commitment_status)
         .bind(dead_error)
         .execute(&self.pool)
@@ -241,10 +233,7 @@ impl Database {
         Ok(())
     }
 
-    pub async fn mark_stale_agents(
-        &self,
-        stale_after_seconds: i64,
-    ) -> Result<u64> {
+    pub async fn mark_stale_agents(&self, stale_after_seconds: i64) -> Result<u64> {
         let result = sqlx::query(
             r#"
             UPDATE agent_status
@@ -261,11 +250,7 @@ impl Database {
         Ok(result.rows_affected())
     }
 
-    pub async fn agent_batch_exists(
-        &self,
-        agent_id: &str,
-        batch_id: &str,
-    ) -> Result<bool> {
+    pub async fn agent_batch_exists(&self, agent_id: &str, batch_id: &str) -> Result<bool> {
         let exists = sqlx::query_scalar::<_, bool>(
             r#"
             SELECT EXISTS (
@@ -556,9 +541,7 @@ impl Database {
         Ok(rows)
     }
 
-    pub async fn get_rpc_summary(
-        &self,
-    ) -> Result<Vec<RpcSummaryRow>> {
+    pub async fn get_rpc_summary(&self) -> Result<Vec<RpcSummaryRow>> {
         let rows = sqlx::query_as::<_, RpcSummaryRow>(
             r#"
             SELECT
@@ -587,9 +570,7 @@ impl Database {
     // Axum dashboard queries
     // ---------------------------------------------------------
 
-    pub async fn get_dashboard_summary(
-        &self,
-    ) -> Result<serde_json::Value> {
+    pub async fn get_dashboard_summary(&self) -> Result<serde_json::Value> {
         let latest_cluster = sqlx::query(
             r#"
             SELECT
@@ -609,17 +590,14 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?;
 
-        let online_agents: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_status WHERE status = 'online'",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let online_agents: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_status WHERE status = 'online'")
+                .fetch_one(&self.pool)
+                .await?;
 
-        let total_agents: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_status",
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let total_agents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_status")
+            .fetch_one(&self.pool)
+            .await?;
 
         let validator_count: i64 = sqlx::query_scalar(
             r#"
@@ -688,9 +666,7 @@ impl Database {
         }))
     }
 
-    pub async fn get_agents(
-        &self,
-    ) -> Result<Vec<AgentStatusApiRow>> {
+    pub async fn get_agents(&self) -> Result<Vec<AgentStatusApiRow>> {
         let rows = sqlx::query_as::<_, AgentStatusApiRow>(
             r#"
             SELECT
@@ -711,10 +687,7 @@ impl Database {
         Ok(rows)
     }
 
-    pub async fn get_latest_validators(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<ValidatorApiRow>> {
+    pub async fn get_latest_validators(&self, limit: i64) -> Result<Vec<ValidatorApiRow>> {
         let rows = sqlx::query_as::<_, ValidatorApiRow>(
             r#"
             SELECT *
@@ -787,10 +760,7 @@ impl Database {
 
     // A first-pass grouping of anomaly events.
     // These are not yet human-confirmed incidents.
-    pub async fn get_incidents(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<IncidentApiRow>> {
+    pub async fn get_incidents(&self, limit: i64) -> Result<Vec<IncidentApiRow>> {
         let rows = sqlx::query_as::<_, IncidentApiRow>(
             r#"
             SELECT
@@ -821,10 +791,7 @@ impl Database {
         Ok(rows)
     }
 
-    pub async fn get_metrics_timeseries(
-        &self,
-        hours: i64,
-    ) -> Result<Vec<MetricTimeseriesRow>> {
+    pub async fn get_metrics_timeseries(&self, hours: i64) -> Result<Vec<MetricTimeseriesRow>> {
         let hours = i32::try_from(hours)?;
 
         let rows = sqlx::query_as::<_, MetricTimeseriesRow>(

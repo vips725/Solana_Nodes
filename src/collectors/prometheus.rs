@@ -59,10 +59,15 @@ pub async fn scrape_endpoints(endpoints: &[String]) -> Result<Vec<AgaveMetricSam
                 continue;
             };
 
-            let Ok(value) = raw_value.trim().split_whitespace().next()
-                .unwrap_or_default().parse::<f64>() else {
-                    continue;
-                };
+            let Ok(value) = raw_value
+                .trim()
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .parse::<f64>()
+            else {
+                continue;
+            };
 
             if !value.is_finite() {
                 continue;

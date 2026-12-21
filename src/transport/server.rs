@@ -1,39 +1,42 @@
 use std::env;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
+use crate::collectors::prometheus::AgaveMetricSample;
 use crate::intelligence::anomaly::{RpcLatencyDetector, detect_validator_anomalies};
 use crate::intelligence::correlation::CrossAgentCorrelator;
-use crate::collectors::prometheus::AgaveMetricSample;
 use crate::intelligence::reliability::assess_validators;
 use crate::intelligence::validator::ValidatorObservation;
 use crate::rpc::metrics::RpcObservation;
 use crate::storage::postgres::Database;
 
 use crate::transport::proto::monitoring::{
-    AgentHeartbeat, HeartbeatAck, AgaveMetricSample as ProtoAgaveMetricSample,
-    ClusterSnapshot, IngestAck, ObservationBatch, RpcObservation as ProtoRpcObservation,
+    AgaveMetricSample as ProtoAgaveMetricSample, AgentHeartbeat, ClusterSnapshot, HeartbeatAck,
+    IngestAck, ObservationBatch, RpcObservation as ProtoRpcObservation,
     ValidatorObservation as ProtoValidatorObservation,
     monitoring_ingestor_server::{MonitoringIngestor, MonitoringIngestorServer},
 };
+
+#[path = "../api.rs"]
+pub mod api;
 
 const MAX_VALIDATORS_PER_BATCH: usize = 5_000;
 const MAX_RPC_OBSERVATIONS_PER_BATCH: usize = 5_000;
 const MAX_AGAVE_METRICS_PER_BATCH: usize = 20_000;
 
 struct MonitoringService {
-    database: Arc<Database>,
+    database: Database,
     rpc_detector: Mutex<RpcLatencyDetector>,
     cross_agent: Mutex<CrossAgentCorrelator>,
 }
 
 impl MonitoringService {
-    fn new(database: Arc<Database>) -> Self {
+    fn new(database: Database) -> Self {
         Self {
             database,
             rpc_detector: Mutex::new(RpcLatencyDetector::default()),
@@ -41,6 +44,10 @@ impl MonitoringService {
         }
     }
 }
+
+// ---------------------------------------------------------
+// VALIDATION HELPERS
+// ---------------------------------------------------------
 
 fn validate_text(value: &str, field: &str, max_length: usize) -> Result<(), Status> {
     if value.trim().is_empty() {
@@ -121,14 +128,20 @@ fn convert_rpc_observation(input: ProtoRpcObservation) -> Result<RpcObservation,
 fn convert_agave_metric(input: ProtoAgaveMetricSample) -> Result<AgaveMetricSample, Status> {
     validate_text(&input.endpoint, "Agave metrics endpoint", 512)?;
     validate_text(&input.metric_name, "Agave metric name", 256)?;
+
     if input.labels.len() > 4_096 {
         return Err(Status::invalid_argument("Agave metric labels are too long"));
     }
+
     if !input.value.is_finite() {
-        return Err(Status::invalid_argument("Agave metric value must be finite"));
+        return Err(Status::invalid_argument(
+            "Agave metric value must be finite",
+        ));
     }
+
     let observed_at = DateTime::<Utc>::from_timestamp_millis(input.timestamp_unix_ms)
         .ok_or_else(|| Status::invalid_argument("Invalid Agave metric timestamp"))?;
+
     Ok(AgaveMetricSample {
         observed_at,
         endpoint: input.endpoint,
@@ -143,18 +156,40 @@ fn validate_cluster_timestamp(timestamp_ms: i64) -> Result<DateTime<Utc>, Status
         .ok_or_else(|| Status::invalid_argument("Invalid batch timestamp"))
 }
 
+// ---------------------------------------------------------
+// GRPC SERVICE IMPLEMENTATION
+// ---------------------------------------------------------
+
 #[tonic::async_trait]
 impl MonitoringIngestor for MonitoringService {
+    // -----------------------------------------------------
+    // AGENT HEARTBEAT
+    // -----------------------------------------------------
+
     async fn heartbeat(
         &self,
         request: Request<AgentHeartbeat>,
     ) -> Result<Response<HeartbeatAck>, Status> {
         let heartbeat = request.into_inner();
+
         validate_text(&heartbeat.agent_id, "agent_id", 128)?;
         validate_text(&heartbeat.region, "region", 128)?;
         validate_text(&heartbeat.version, "version", 64)?;
+
         let _sent_at = DateTime::<Utc>::from_timestamp_millis(heartbeat.sent_at_unix_ms)
             .ok_or_else(|| Status::invalid_argument("Invalid heartbeat timestamp"))?;
+
+        // Use server receipt time for liveness.
+        // Never trust the agent's clock for online/offline decisions.
+        self.database
+            .record_agent_heartbeat(
+                &heartbeat.agent_id,
+                &heartbeat.region,
+                &heartbeat.version,
+                Utc::now(),
+            )
+            .await
+            .map_err(|error| Status::internal(format!("Could not record heartbeat: {error:#}")))?;
 
         Ok(Response::new(HeartbeatAck {
             accepted: true,
@@ -162,18 +197,20 @@ impl MonitoringIngestor for MonitoringService {
         }))
     }
 
+    // -----------------------------------------------------
+    // OBSERVATION BATCH INGESTION
+    // -----------------------------------------------------
+
     async fn submit_batch(
         &self,
         request: Request<ObservationBatch>,
     ) -> Result<Response<IngestAck>, Status> {
         let batch = request.into_inner();
 
-        // 1. Validate the identity of the sending agent.
         validate_text(&batch.agent_id, "agent_id", 128)?;
         validate_text(&batch.region, "region", 128)?;
         validate_text(&batch.batch_id, "batch_id", 256)?;
 
-        // 2. Protect the server from unexpectedly large batches.
         if batch.validators.len() > MAX_VALIDATORS_PER_BATCH {
             return Err(Status::resource_exhausted(
                 "Too many validator observations",
@@ -188,34 +225,34 @@ impl MonitoringIngestor for MonitoringService {
             return Err(Status::resource_exhausted("Too many Agave metric samples"));
         }
 
-        // 3. Convert and validate the batch timestamp.
         let observed_at = validate_cluster_timestamp(batch.observed_at_unix_ms)?;
 
-        // 4. The cluster snapshot is required for this batch.
         let cluster: ClusterSnapshot = batch
             .cluster
             .ok_or_else(|| Status::invalid_argument("Missing cluster snapshot"))?;
 
-        // 5. Convert Protobuf types into our internal Rust types.
+        // Convert Protobuf validator observations.
         let validators = batch
             .validators
             .into_iter()
             .map(convert_validator)
             .collect::<Result<Vec<_>, _>>()?;
 
+        // Convert Protobuf RPC observations.
         let rpc_observations = batch
             .rpc_observations
             .into_iter()
             .map(convert_rpc_observation)
             .collect::<Result<Vec<_>, _>>()?;
 
+        // Convert Protobuf Agave metrics.
         let agave_metrics = batch
             .agave_metrics
             .into_iter()
             .map(convert_agave_metric)
             .collect::<Result<Vec<_>, _>>()?;
 
-        // 6. Check whether this exact batch was already committed.
+        // Check duplicate batches.
         let already_received = self
             .database
             .agent_batch_exists(&batch.agent_id, &batch.batch_id)
@@ -231,23 +268,25 @@ impl MonitoringIngestor for MonitoringService {
             }));
         }
 
-        // 7. Calculate reliability scores centrally.
+        // Calculate validator reliability.
         let assessments = assess_validators(cluster.current_slot, &validators);
 
-        // 8. Detect validator anomalies.
+        // Detect validator anomalies.
         let mut anomalies = detect_validator_anomalies(cluster.current_slot, &validators);
 
-        // 8b. Correlate validator warnings reported by multiple agents.
+        // Cross-agent anomaly correlation.
         {
             let mut correlator = self
                 .cross_agent
                 .lock()
                 .map_err(|_| Status::internal("Cross-agent correlator lock failed"))?;
+
             let corroborated = correlator.observe(&batch.agent_id, &anomalies);
+
             anomalies.extend(corroborated);
         }
 
-        // 9. Detect RPC failures and latency spikes.
+        // RPC anomaly detection.
         {
             let mut detector = self
                 .rpc_detector
@@ -259,7 +298,7 @@ impl MonitoringIngestor for MonitoringService {
             anomalies.extend(rpc_anomalies);
         }
 
-        // 10. Persist the complete batch.
+        // Persist the complete batch transactionally.
         let inserted = self
             .database
             .save_agent_batch(
@@ -284,8 +323,6 @@ impl MonitoringIngestor for MonitoringService {
                 Status::internal(format!("Failed to persist observation batch: {error:#}"))
             })?;
 
-        // The database primary key also protects against concurrent
-        // duplicate requests that pass the earlier existence check.
         if !inserted {
             return Ok(Response::new(IngestAck {
                 duplicate: true,
@@ -310,29 +347,74 @@ impl MonitoringIngestor for MonitoringService {
     }
 }
 
+// ---------------------------------------------------------
+// CENTRAL SERVER STARTUP
+// ---------------------------------------------------------
+
 pub async fn run_server() -> Result<()> {
     let database_url = env::var("DATABASE_URL").context("DATABASE_URL is missing")?;
 
-    let bind_address = env::var("GRPC_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:50051".to_string());
+    let grpc_bind_address =
+        env::var("GRPC_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:50051".to_string());
 
-    let address: SocketAddr = bind_address.parse().context("Invalid GRPC_BIND_ADDR")?;
+    let grpc_address: SocketAddr = grpc_bind_address
+        .parse()
+        .context("Invalid GRPC_BIND_ADDR")?;
 
-    // The central engine owns the database connection.
-    let database = Arc::new(Database::connect(&database_url).await?);
+    // Connect to PostgreSQL.
+    let database = Database::connect(&database_url).await?;
 
-    let service = MonitoringService::new(database);
+    // Start the persistent stale-agent detection task.
+    let stale_database = database.clone();
+
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30));
+
+        loop {
+            ticker.tick().await;
+
+            match stale_database.mark_stale_agents(45).await {
+                Ok(count) if count > 0 => {
+                    println!("Marked {count} monitoring agents offline.");
+                }
+
+                Ok(_) => {}
+
+                Err(error) => {
+                    eprintln!("Agent stale-status sweep failed: {error:#}");
+                }
+            }
+        }
+    });
+
+    // Create the gRPC service.
+    let service = MonitoringService::new(database.clone());
 
     println!("Central reliability engine starting.");
-    println!("gRPC listening on {address}");
 
-    Server::builder()
-        .add_service(MonitoringIngestorServer::new(service))
-        .serve(address)
-        .await
-        .context("gRPC server failed")?;
+    // Start the gRPC server.
+    let grpc_server = async move {
+        println!("gRPC listening on {}", grpc_address);
+
+        Server::builder()
+            .add_service(MonitoringIngestorServer::new(service))
+            .serve(grpc_address)
+            .await
+            .context("gRPC server failed")
+    };
+
+    // Start the Axum REST API using the same database pool.
+    let http_server = api::run_api(database);
+
+    println!("Starting gRPC and Axum services.");
+
+    // Run both servers concurrently.
+    //
+    // gRPC: port 50051
+    // Axum: port 8080
+    //
+    // Neither server blocks the other.
+    tokio::try_join!(grpc_server, http_server)?;
 
     Ok(())
 }
-
-
-
