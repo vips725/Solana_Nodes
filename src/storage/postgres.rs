@@ -690,6 +690,7 @@ impl Database {
     pub async fn get_latest_validators(&self, limit: i64) -> Result<Vec<ValidatorApiRow>> {
         let rows = sqlx::query_as::<_, ValidatorApiRow>(
             r#"
+            WITH latest_ts AS (SELECT MAX(timestamp) AS ts FROM validator_observations)
             SELECT *
             FROM (
                 SELECT DISTINCT ON (v.identity)
@@ -706,7 +707,8 @@ impl Database {
                     v.missing_slots,
                     v.production_rate,
                     score.reliability_score
-                FROM validator_observations v
+                FROM validator_observations v, latest_ts
+                WHERE v.timestamp >= latest_ts.ts - INTERVAL '30 seconds'
                 LEFT JOIN LATERAL (
                     SELECT s.score AS reliability_score
                     FROM validator_reliability_scores s
