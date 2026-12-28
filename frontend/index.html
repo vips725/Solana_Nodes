@@ -11,7 +11,7 @@ a{color:var(--grn);text-decoration:none}.mono{font-family:"IBM Plex Mono",monosp
 header{position:sticky;top:0;z-index:20;background:rgba(6,12,10,.92);backdrop-filter:blur(14px);border-bottom:1px solid #17352a;box-shadow:0 1px 0 rgba(34,211,238,.08)}
 .bar{display:flex;align-items:center;gap:16px;height:68px}.logo{width:38px;height:38px;flex:none}.brand{line-height:1.05}.brand b{font:700 17px 'Space Grotesk';letter-spacing:-.01em;display:block}.brand span{font:500 10px 'IBM Plex Mono';letter-spacing:.22em;text-transform:uppercase;color:var(--cyan)}
 .bar nav{margin-left:auto;display:flex;gap:28px;font:600 11px 'IBM Plex Mono';letter-spacing:.14em;text-transform:uppercase}.bar nav a{color:var(--mut);padding:8px 0;border-bottom:2px solid transparent}.bar nav a i{font-style:normal;color:var(--cyan);margin-right:6px}.bar nav a:hover{color:var(--txt);border-color:var(--grn)}
-.live{display:inline-flex;align-items:center;gap:7px;font:600 11px 'IBM Plex Mono';letter-spacing:.08em;text-transform:uppercase;color:#b7e9d2;border:1px solid #1d4a38;border-radius:999px;padding:6px 11px;background:#081711}.dot{width:8px;height:8px;border-radius:50%;background:var(--grn);animation:p 2s infinite}@keyframes p{50%{opacity:.35}}
+.live{display:inline-flex;align-items:center;gap:8px;font:600 11px 'IBM Plex Mono';letter-spacing:.14em;text-transform:uppercase;color:#b7e9d2;border-left:2px solid var(--grn);padding:4px 0 4px 10px}.live:before{content:'[';color:var(--cyan)}.live:after{content:']';color:var(--cyan)}.dot{width:8px;height:8px;border-radius:50%;background:var(--grn);animation:p 2s infinite}@keyframes p{50%{opacity:.35}}
 .hero{position:relative;overflow:hidden;border-bottom:1px solid var(--line);background:radial-gradient(900px 480px at 82% 30%,rgba(20,241,149,.10),transparent 60%),radial-gradient(700px 420px at 95% 80%,rgba(34,211,238,.08),transparent 60%)}
 #gl{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
 .hero-in{position:relative;padding:84px 0 64px;max-width:720px;pointer-events:none}.hero-in a{pointer-events:auto}
@@ -19,7 +19,20 @@ header{position:sticky;top:0;z-index:20;background:rgba(6,12,10,.92);backdrop-fi
 h1{font-family:'Space Grotesk';font-size:clamp(42px,6.5vw,72px);line-height:1.0;letter-spacing:-.03em;font-weight:700;margin:16px 0}
 h1 em{font-style:normal;background:linear-gradient(92deg,var(--grn) 30%,var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
 .sub{color:#c3d2c9;font-size:18px;max-width:600px}
-.hero-meta{display:flex;gap:20px;flex-wrap:wrap;margin-top:26px;font:500 11px 'IBM Plex Mono';letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}.mdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px}.mdot.g{background:var(--grn)}.mdot.c{background:var(--cyan);box-shadow:0 0 8px var(--cyan)}.cta{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap}.btn{background:linear-gradient(92deg,var(--grn),#2ee6a8);color:#04150c;font-weight:700;padding:12px 20px;border-radius:10px}.btn.ghost{background:transparent;color:var(--txt);border:1px solid #33453b}
+.hero-meta{display:flex;gap:20px;flex-wrap:wrap;margin-top:26px;font:500 11px 'IBM Plex Mono';letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}.mdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px}.mdot.g{background:var(--grn)}.mdot.c{background:var(--cyan);box-shadow:0 0 8px var(--cyan)}.cta{display:flex;gap:26px;margin-top:30px;flex-wrap:wrap;align-items:center}
+.btn{position:relative;font:600 12px 'IBM Plex Mono';letter-spacing:.16em;text-transform:uppercase;color:var(--bg);background:var(--grn);padding:14px 22px 14px 18px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));transition:background .2s,transform .2s}
+.btn:after{content:' \2192';font-weight:700}.btn:hover{background:var(--cyan);transform:translateY(-2px)}
+.btn.ghost{background:transparent;color:var(--txt);clip-path:none;border-bottom:1px solid #33453b;padding:12px 2px}
+.btn.ghost:after{content:' \2197';color:var(--cyan)}.btn.ghost:hover{color:var(--cyan);border-color:var(--cyan);transform:none}
+/* architecture diagram hero left */
+.arch{margin-top:38px;max-width:660px;border-top:1px solid #1d352b;padding-top:18px}
+.arch small{font:600 10px 'IBM Plex Mono';letter-spacing:.24em;text-transform:uppercase;color:var(--cyan)}
+.flow{display:flex;align-items:stretch;gap:0;margin-top:14px;flex-wrap:wrap}
+.node{border:1px solid #244236;background:rgba(10,18,15,.82);padding:10px 12px;min-width:96px;box-shadow:6px 6px 0 rgba(20,241,149,.07)}
+.node b{display:block;font:600 12px 'Space Grotesk';letter-spacing:.02em}.node span{font:500 10px 'IBM Plex Mono';color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+.node.hot{border-color:var(--grn)}.node.hot b{color:var(--grn)}
+.arr{align-self:center;color:var(--cyan);font:600 14px 'IBM Plex Mono';padding:0 7px}
+@media(max-width:640px){.arr{transform:rotate(90deg);padding:4px}.flow{flex-direction:column;align-items:flex-start}}
 .strip{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);background:var(--panel)}
 .stat{padding:20px;border-right:1px solid var(--line)}.stat:last-child{border:0}
 .stat small{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.1em}.stat div{font:600 26px "IBM Plex Mono";margin-top:4px}.stat span{color:var(--mut);font-size:13px}
@@ -35,7 +48,11 @@ td{padding:13px 16px;border-bottom:1px solid #141d18;vertical-align:middle}tr.ro
 .A{color:var(--grn);border-color:#14532d;background:#052e1b}.B{color:#7ee2ae;border-color:#1d4030;background:#0a2418}
 .C{color:var(--amb);border-color:#57400c;background:#2b2005}.D,.F{color:var(--red);border-color:#5b1d1d;background:#2b0d0d}
 .score{font:600 19px 'IBM Plex Mono';letter-spacing:-.02em}.score small{color:var(--mut);font-size:11px}.ticks{display:flex;gap:3px;margin-top:7px}.ticks i{width:9px;height:3px;border-radius:2px;background:#1c2b24}.ticks i.on{background:linear-gradient(90deg,var(--grn),var(--cyan))}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;perspective:1200px}
+.card{position:relative;background:linear-gradient(160deg,#101915,#0a0f0d 55%);border:1px solid #22362c;border-radius:4px;padding:22px;transform-style:preserve-3d;transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s,border-color .35s;box-shadow:0 18px 34px -18px rgba(0,0,0,.85),8px 8px 0 rgba(20,241,149,.05)}
+.card:before{content:'';position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--grn),var(--cyan) 60%,transparent)}
+.card:hover{border-color:#2f5c48;box-shadow:0 30px 50px -22px rgba(0,0,0,.9),14px 14px 0 rgba(34,211,238,.07)}
+.card h3{transform:translateZ(28px)}
 .card h3{font-size:16px;margin-bottom:12px}.item{padding:11px 0;border-bottom:1px solid #141d18;font-size:14px}.item:last-child{border:0}
 .sev{font:700 11px "IBM Plex Mono";text-transform:uppercase;padding:2px 7px;border-radius:5px;margin-right:8px}
 .critical,.high{color:var(--red);background:#2b0d0d}.warning,.medium{color:var(--amb);background:#2b2005}.info,.low{color:#7ee2ae;background:#0a2418}
@@ -59,6 +76,13 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:28px 0 44px;colo
 <h1>Others show numbers.<br>We explain <em>why.</em></h1>
 <p class="sub">Every validator gets a reliability score, a plain-words verdict, the exact reasons behind it, how much stake is at risk — and a verifiable snapshot hash. Built by Vipul.</p>
 <div class="hero-meta"><span><i class="mdot g"></i>Node = validator</span><span><i class="mdot c"></i>Pulse = vote travelling</span><span>Line = peer link</span></div><div class="cta"><a class="btn" href="#validators">See live validators</a><a class="btn ghost" href="https://github.com/vips725/Solana_Nodes" target="_blank" rel="noopener">View source</a></div>
+<div class="arch"><small>How it works — architecture</small><div class="flow">
+<div class="node"><b>Solana RPC</b><span>mainnet · 10s</span></div><span class="arr">→</span>
+<div class="node"><b>Rust Agent</b><span>tokio collector</span></div><span class="arr">→</span>
+<div class="node"><b>gRPC</b><span>batch + heartbeat</span></div><span class="arr">→</span>
+<div class="node hot"><b>Score Engine</b><span>grade + reasons</span></div><span class="arr">→</span>
+<div class="node"><b>Proof</b><span>sha-256 snapshot</span></div>
+</div></div>
 </div></div>
 
 <div class="wrap"><div class="strip" id="strip">
@@ -162,6 +186,8 @@ async function load(){
  }
 }
 load();setInterval(load,30000);
+if(matchMedia('(hover:hover)').matches&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+document.querySelectorAll('.card').forEach(c=>{c.addEventListener('pointermove',e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.style.transform=`rotateY(${x*7}deg) rotateX(${-y*7}deg) translateY(-4px)`});c.addEventListener('pointerleave',()=>c.style.transform='')});
 
 /* Three.js: validator network — nodes on a sphere, links to neighbours, slow rotation + mouse parallax */
 (function(){
