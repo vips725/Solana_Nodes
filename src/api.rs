@@ -274,7 +274,7 @@ pub async fn run_api(database: Database) -> Result<()> {
         .route("/incidents", get(list_incidents))
         .route("/rpc/summary", get(rpc_summary))
         .route("/metrics/timeseries", get(metrics_timeseries))
-        .with_state(state);
+        .with_state(state.clone());
 
     let app = Router::new()
         .fallback_service(ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")))
@@ -282,6 +282,12 @@ pub async fn run_api(database: Database) -> Result<()> {
         .nest("/api", protected_routes)
         .layer(cors_layer());
 
+    // Warm cache so first visitor does not pay the heavy query.
+    { let st = state.clone(); tokio::spawn(async move {
+        if let Ok(v) = st.database.get_dashboard_summary().await { st.store("summary", v); }
+        if let Ok(rows) = st.database.get_latest_validators(100).await {
+            st.store("validators:100", serde_json::to_value(rows).unwrap_or_default()); }
+    }); }
     // Keep-alive: Render free sleeps after ~15min idle; ping own public URL every 10min.
     if let Ok(base) = env::var("RENDER_EXTERNAL_URL") {
         tokio::spawn(async move {
