@@ -1,0 +1,1 @@
+import {cn} from '../../lib';export const Card=({className,...p})=><div className={cn('card',className)} {...p}/>;export const CardTitle=p=><h3 {...p}/>

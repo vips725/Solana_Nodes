@@ -1,0 +1,1 @@
+import {cn} from '../../lib';export const Badge=({className,...p})=><span className={cn('pill',className)} {...p}/>

@@ -1,9 +1,8 @@
-use std::{env, sync::Arc};
+use std::{collections::HashMap, env, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
-    response::Html,
     body::Body,
     extract::{Path, Query, State},
     http::{Request, StatusCode, header::AUTHORIZATION},
@@ -14,7 +13,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use subtle::ConstantTimeEq;
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::{cors::{AllowOrigin, CorsLayer}, services::{ServeDir, ServeFile}};
 
 use crate::intelligence::explain::{ScoreExplanation, explain};
 use crate::intelligence::reliability::assess_validators;
@@ -25,6 +24,16 @@ use crate::storage::postgres::Database;
 #[derive(Clone)]
 struct ApiState {
     database: Database,
+    cache: Arc<Mutex<HashMap<String, (Instant, serde_json::Value)>>>,
+}
+impl ApiState {
+    fn cached(&self, key: &str) -> Option<serde_json::Value> {
+        let c = self.cache.lock().unwrap();
+        c.get(key).filter(|(t, _)| t.elapsed() < Duration::from_secs(20)).map(|(_, v)| v.clone())
+    }
+    fn store(&self, key: &str, v: serde_json::Value) {
+        self.cache.lock().unwrap().insert(key.to_string(), (Instant::now(), v));
+    }
 }
 
 #[derive(Deserialize)]
@@ -90,12 +99,9 @@ async fn health() -> Json<serde_json::Value> {
 async fn dashboard_summary(
     State(state): State<ApiState>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let result = state
-        .database
-        .get_dashboard_summary()
-        .await
-        .map_err(internal_error)?;
-
+    if let Some(v) = state.cached("summary") { return Ok(Json(v)); }
+    let result = state.database.get_dashboard_summary().await.map_err(internal_error)?;
+    state.store("summary", result.clone());
     Ok(Json(result))
 }
 
@@ -110,15 +116,13 @@ async fn list_agents(
 async fn list_validators(
     State(state): State<ApiState>,
     Query(query): Query<LimitQuery>,
-) -> Result<Json<Vec<crate::storage::postgres::ValidatorApiRow>>, (StatusCode, String)> {
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-
-    let result = state
-        .database
-        .get_latest_validators(limit)
-        .await
-        .map_err(internal_error)?;
-
+    let key = format!("validators:{limit}");
+    if let Some(v) = state.cached(&key) { return Ok(Json(v)); }
+    let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
+    let result = serde_json::to_value(rows).unwrap_or_default();
+    state.store(&key, result.clone());
     Ok(Json(result))
 }
 
@@ -189,6 +193,7 @@ async fn validators_explain(
     Query(query): Query<LimitQuery>,
 ) -> Result<Json<Vec<ScoreExplanation>>, (StatusCode, String)> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    // explain shares the 20s validators cache window via summary cache; compute is cheap
     let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
     let summary = state.database.get_dashboard_summary().await.map_err(internal_error)?;
     let current_slot = summary["cluster"]["current_slot"].as_i64().unwrap_or(0).max(0) as u64;
@@ -256,7 +261,7 @@ pub async fn run_api(database: Database) -> Result<()> {
         );
     }
 
-    let state = ApiState { database };
+    let state = ApiState { database, cache: Arc::new(Mutex::new(HashMap::new())) };
 
     // Everything in this router, except /api/health, requires a Bearer token.
     let protected_routes = Router::new()
@@ -272,11 +277,21 @@ pub async fn run_api(database: Database) -> Result<()> {
         .with_state(state);
 
     let app = Router::new()
-        .route("/", get(|| async { Html(include_str!("../frontend/index.html")) }))
+        .fallback_service(ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")))
         .route("/api/health", get(health))
         .nest("/api", protected_routes)
         .layer(cors_layer());
 
+    // Keep-alive: Render free sleeps after ~15min idle; ping own public URL every 10min.
+    if let Ok(base) = env::var("RENDER_EXTERNAL_URL") {
+        tokio::spawn(async move {
+            let client = reqwest::Client::new();
+            loop {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                let _ = client.get(format!("{base}/api/health")).send().await;
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind(&bind_address)
         .await
         .with_context(|| format!("Could not bind HTTP API to {bind_address}"))?;

@@ -1,0 +1,1 @@
+import {cva} from 'class-variance-authority';import {cn} from '../../lib';const v=cva('btn',{variants:{variant:{default:'',ghost:'ghost'}},defaultVariants:{variant:'default'}});export const Button=({variant,className,...p})=><a className={cn(v({variant}),className)} {...p}/>

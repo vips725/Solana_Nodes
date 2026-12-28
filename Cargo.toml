@@ -54,7 +54,7 @@ reqwest = {
 axum = "0.8"
 
 # CORS
-tower-http = { version = "0.6", features = ["cors"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
 
 # Constant-time API key comparison
 subtle = "2.6"

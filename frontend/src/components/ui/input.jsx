@@ -1,0 +1,1 @@
+export const Input=p=><input {...p}/>;export const Select=p=><select {...p}/>
