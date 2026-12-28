@@ -707,7 +707,7 @@ impl Database {
                     v.missing_slots,
                     v.production_rate,
                     score.reliability_score
-                FROM validator_observations v, latest_ts
+                FROM validator_observations v CROSS JOIN latest_ts
                 WHERE v.timestamp >= latest_ts.ts - INTERVAL '30 seconds'
                 LEFT JOIN LATERAL (
                     SELECT s.score AS reliability_score
