@@ -711,7 +711,7 @@ impl Database {
                 LEFT JOIN LATERAL (
                     SELECT s.score AS reliability_score
                     FROM validator_reliability_scores s
-                    WHERE s.identity = v.identity AND s.timestamp >= (SELECT MAX(timestamp) FROM validator_reliability_scores) - INTERVAL '2 minutes'
+                    WHERE s.identity = v.identity
                     ORDER BY s.timestamp DESC
                     LIMIT 1
                 ) score ON TRUE
