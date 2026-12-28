@@ -228,8 +228,18 @@ fn cors_layer() -> CorsLayer {
     // Unset = localhost dev origins only, never permissive in production.
     let origins = env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".to_string());
-    let parsed: Vec<_> = origins.split(',').filter_map(|o| o.trim().parse().ok()).collect();
-    let _ = parsed; CorsLayer::new().allow_origin(AllowOrigin::any()).allow_methods(tower_http::cors::Any)
+    let parsed: Vec<axum::http::HeaderValue> = origins
+        .split(',')
+        .filter_map(|o| o.trim().parse::<axum::http::HeaderValue>().ok())
+        .collect();
+    let allow_origin = if parsed.is_empty() {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::list(parsed)
+    };
+    CorsLayer::new()
+        .allow_origin(allow_origin)
+        .allow_methods(tower_http::cors::Any)
 }
 
 pub async fn run_api(database: Database) -> Result<()> {
