@@ -707,7 +707,7 @@ impl Database {
                     v.production_rate,
                     score.reliability_score
                 FROM validator_observations v
-                WHERE v.timestamp >= (SELECT MAX(timestamp) FROM validator_observations) - INTERVAL '2 minutes'
+                WHERE v.timestamp > NOW() - INTERVAL '15 minutes'
                 LEFT JOIN LATERAL (
                     SELECT s.score AS reliability_score
                     FROM validator_reliability_scores s
