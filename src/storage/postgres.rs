@@ -708,7 +708,6 @@ impl Database {
                     v.production_rate,
                     score.reliability_score
                 FROM validator_observations v CROSS JOIN latest_ts
-                WHERE v.timestamp >= latest_ts.ts - INTERVAL '30 seconds'
                 LEFT JOIN LATERAL (
                     SELECT s.score AS reliability_score
                     FROM validator_reliability_scores s
@@ -716,6 +715,7 @@ impl Database {
                     ORDER BY s.timestamp DESC
                     LIMIT 1
                 ) score ON TRUE
+                WHERE v.timestamp >= latest_ts.ts - INTERVAL '30 seconds'
                 ORDER BY v.identity, v.timestamp DESC
             ) latest
             ORDER BY reliability_score ASC NULLS LAST, timestamp DESC
