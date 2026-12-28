@@ -5,7 +5,7 @@ services:
     container_name: validator-timescaledb
     environment:
       POSTGRES_USER: validator
-      POSTGRES_PASSWORD: validator_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: validator_intelligence
     ports:
       - "15432:5432"

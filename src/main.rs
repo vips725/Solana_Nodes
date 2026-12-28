@@ -19,6 +19,17 @@ async fn main() -> Result<()> {
             transport::server::run_server().await?;
         }
 
+        "all" => {
+            // Single-container deploy (Render free): server + agent together.
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                if let Err(e) = transport::agent::run_agent().await {
+                    eprintln!("agent failed: {e:#}");
+                }
+            });
+            transport::server::run_server().await?;
+        }
+
         "agent" => {
             transport::agent::run_agent().await?;
         }
@@ -35,7 +46,7 @@ async fn main() -> Result<()> {
 
         _ => {
             return Err(anyhow!(
-                "Invalid APP_MODE. Use 'server', 'agent', or 'geyser'."
+                "Invalid APP_MODE. Use 'server', 'agent', 'all', or 'geyser'."
             ));
         }
     }

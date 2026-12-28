@@ -190,3 +190,16 @@ impl RpcLatencyDetector {
         anomalies
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn obs(assigned: u64, produced: u64, vote: u64, root: u64) -> ValidatorObservation {
+        ValidatorObservation { identity: "V".into(), vote_account: "Vote".into(), activated_stake: 1, commission: 0,
+            last_vote: vote, root_slot: root, assigned_slots: assigned, produced_blocks: produced,
+            missing_slots: assigned - produced, production_rate: None }
+    }
+    #[test] fn healthy_no_anomaly() { assert!(detect_validator_anomalies(1000, &[obs(100,100,1000,1000)]).is_empty()); }
+    #[test] fn low_production_critical() { let a = detect_validator_anomalies(1000, &[obs(100,50,1000,1000)]); assert_eq!(a[0].code, "LOW_BLOCK_PRODUCTION"); assert_eq!(a[0].severity, "critical"); }
+    #[test] fn vote_lag_detected() { let a = detect_validator_anomalies(1000, &[obs(100,100,100,1000)]); assert!(a.iter().any(|x| x.code=="HIGH_VOTE_LAG")); }
+}

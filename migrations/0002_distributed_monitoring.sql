@@ -46,11 +46,7 @@ CREATE TABLE IF NOT EXISTS validator_reliability_scores (
     root_lag_slots BIGINT NOT NULL
 );
 
-SELECT create_hypertable(
-    'validator_reliability_scores',
-    'timestamp',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('validator_reliability_scores','timestamp',if_not_exists=>TRUE); END IF; END $$;
 
 CREATE INDEX IF NOT EXISTS idx_reliability_identity_time
 ON validator_reliability_scores(agent_id, identity, timestamp DESC);

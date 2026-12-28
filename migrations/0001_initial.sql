@@ -1,5 +1,5 @@
 
-CREATE EXTENSION IF NOT EXISTS timescaledb;
+DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS timescaledb; EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timescaledb unavailable, plain postgres mode'; END $$;
 
 -- ==========================================
 -- RPC REQUEST OBSERVATIONS
@@ -14,11 +14,7 @@ CREATE TABLE rpc_observations (
     error_message TEXT
 );
 
-SELECT create_hypertable(
-    'rpc_observations',
-    'timestamp',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('rpc_observations','timestamp',if_not_exists=>TRUE); END IF; END $$;
 
 CREATE INDEX idx_rpc_endpoint_method
 ON rpc_observations(endpoint, method, timestamp DESC);
@@ -37,11 +33,7 @@ CREATE TABLE cluster_snapshots (
     delinquent_vote_accounts INTEGER NOT NULL
 );
 
-SELECT create_hypertable(
-    'cluster_snapshots',
-    'timestamp',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('cluster_snapshots','timestamp',if_not_exists=>TRUE); END IF; END $$;
 
 
 -- ==========================================
@@ -62,11 +54,7 @@ CREATE TABLE validator_observations (
     production_rate DOUBLE PRECISION
 );
 
-SELECT create_hypertable(
-    'validator_observations',
-    'timestamp',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('validator_observations','timestamp',if_not_exists=>TRUE); END IF; END $$;
 
 CREATE INDEX idx_validator_identity_time
 ON validator_observations(identity, timestamp DESC);

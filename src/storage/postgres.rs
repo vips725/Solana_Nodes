@@ -797,10 +797,7 @@ impl Database {
         let rows = sqlx::query_as::<_, MetricTimeseriesRow>(
             r#"
             SELECT
-                time_bucket(
-                    INTERVAL '5 minutes',
-                    timestamp
-                ) AS bucket,
+                to_timestamp(floor(extract(epoch FROM timestamp) / 300) * 300) AS bucket,
                 MAX(current_slot)::BIGINT AS current_slot,
                 AVG(current_vote_accounts)::DOUBLE PRECISION
                     AS average_vote_accounts,

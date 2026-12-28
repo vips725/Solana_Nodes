@@ -47,7 +47,7 @@ prost = "0.14"
 reqwest = { 
     version = "0.12",
     default-features = false,
-    features = ["json", "rustls-tls"]
+    features = ["json", "rustls-tls-native-roots"]
 }
 
 # Axum REST API
@@ -58,6 +58,9 @@ tower-http = { version = "0.6", features = ["cors"] }
 
 # Constant-time API key comparison
 subtle = "2.6"
+
+# Attestation snapshot hashing
+sha2 = "0.10"
 
 # Prometheus parsing / streaming support
 futures = { version = "0.3", optional = true }

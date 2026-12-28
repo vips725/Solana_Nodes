@@ -13,7 +13,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use subtle::ConstantTimeEq;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::intelligence::explain::{ScoreExplanation, explain};
+use crate::intelligence::reliability::assess_validators;
+use crate::intelligence::validator::ValidatorObservation;
 
 use crate::storage::postgres::Database;
 
@@ -177,6 +181,32 @@ async fn validator_history(
     Ok(Json(result))
 }
 
+
+/// Differentiator: explainable score + stake-at-risk + attestation snapshot.
+async fn validators_explain(
+    State(state): State<ApiState>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Vec<ScoreExplanation>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
+    let summary = state.database.get_dashboard_summary().await.map_err(internal_error)?;
+    let current_slot = summary["cluster"]["current_slot"].as_i64().unwrap_or(0).max(0) as u64;
+    let observations: Vec<ValidatorObservation> = rows.iter().map(|r| ValidatorObservation {
+        identity: r.identity.clone(),
+        vote_account: r.vote_account.clone(),
+        activated_stake: r.activated_stake.max(0) as u64,
+        commission: r.commission.clamp(0, 100) as u8,
+        last_vote: r.last_vote.max(0) as u64,
+        root_slot: r.root_slot.max(0) as u64,
+        assigned_slots: r.assigned_slots.max(0) as u64,
+        produced_blocks: r.produced_blocks.max(0) as u64,
+        missing_slots: r.missing_slots.max(0) as u64,
+        production_rate: r.production_rate,
+    }).collect();
+    let assessments = assess_validators(current_slot, &observations);
+    Ok(Json(assessments.iter().zip(&observations).map(|(a, o)| explain(a, o, current_slot)).collect()))
+}
+
 async fn metrics_timeseries(
     State(state): State<ApiState>,
     Query(query): Query<MetricsQuery>,
@@ -192,16 +222,26 @@ async fn metrics_timeseries(
     Ok(Json(result))
 }
 
+fn cors_layer() -> CorsLayer {
+    // CORS_ALLOWED_ORIGINS=https://app.example.com,http://localhost:5173
+    // Unset = localhost dev origins only, never permissive in production.
+    let origins = env::var("CORS_ALLOWED_ORIGINS")
+        .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".to_string());
+    let parsed: Vec<_> = origins.split(',').filter_map(|o| o.trim().parse().ok()).collect();
+    CorsLayer::new().allow_origin(AllowOrigin::list(parsed))
+}
+
 pub async fn run_api(database: Database) -> Result<()> {
-    let bind_address = env::var("HTTP_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+    let bind_address = env::var("HTTP_BIND_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", env::var("PORT").unwrap_or_else(|_| "8080".to_string())));
 
     let api_key =
         env::var("API_KEY").unwrap_or_else(|_| "change-this-development-api-key".to_string());
 
-    if api_key == "change-this-development-api-key" {
-        eprintln!(
-            "WARNING: API_KEY is using the development default. \
-             Set a strong API_KEY before exposing this API."
+    if api_key == "change-this-development-api-key"
+        && env::var("ALLOW_DEV_API_KEY").as_deref() != Ok("1")
+    {
+        anyhow::bail!(
+            "API_KEY is unset/default. Set a strong API_KEY, or ALLOW_DEV_API_KEY=1 for local dev only."
         );
     }
 
@@ -212,6 +252,7 @@ pub async fn run_api(database: Database) -> Result<()> {
         .route("/dashboard/summary", get(dashboard_summary))
         .route("/agents", get(list_agents))
         .route("/validators", get(list_validators))
+        .route("/validators/explain", get(validators_explain))
         .route("/validators/{identity}/history", get(validator_history))
         .route("/anomalies", get(list_anomalies))
         .route("/incidents", get(list_incidents))
@@ -226,9 +267,7 @@ pub async fn run_api(database: Database) -> Result<()> {
     let app = Router::new()
         .route("/api/health", get(health))
         .nest("/api", protected_routes)
-        // Convenient for local Vite development.
-        // Restrict allowed origins before deploying publicly.
-        .layer(CorsLayer::permissive());
+        .layer(cors_layer());
 
     let listener = tokio::net::TcpListener::bind(&bind_address)
         .await

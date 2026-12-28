@@ -96,3 +96,16 @@ pub fn assess_validators(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn obs(assigned: u64, produced: u64, vote: u64, root: u64) -> ValidatorObservation {
+        ValidatorObservation { identity: "V".into(), vote_account: "Vote".into(), activated_stake: 1, commission: 0,
+            last_vote: vote, root_slot: root, assigned_slots: assigned, produced_blocks: produced,
+            missing_slots: assigned - produced, production_rate: None }
+    }
+    #[test] fn perfect_score() { let a = assess_validators(1000, &[obs(100,100,1000,1000)]); assert_eq!(a[0].score, 100.0); }
+    #[test] fn small_sample_ignores_production() { let a = assess_validators(1000, &[obs(5,0,1000,1000)]); assert!(a[0].production_score.is_none()); assert_eq!(a[0].score, 100.0); }
+    #[test] fn stale_vote_penalised() { let a = assess_validators(1000, &[obs(100,100,100,100)]); assert!(a[0].score < 70.0); }
+}

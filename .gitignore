@@ -1,2 +1,8 @@
 /target
 .env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+data/
+*.zip
+cargo-errors.txt

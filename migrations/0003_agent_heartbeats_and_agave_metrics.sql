@@ -22,11 +22,7 @@ CREATE TABLE IF NOT EXISTS agave_metric_samples (
     value DOUBLE PRECISION NOT NULL
 );
 
-SELECT create_hypertable(
-    'agave_metric_samples',
-    'observed_at',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('agave_metric_samples','observed_at',if_not_exists=>TRUE); END IF; END $$;
 
 CREATE INDEX IF NOT EXISTS idx_agave_metric_name_time
 ON agave_metric_samples(metric_name, observed_at DESC);
@@ -46,11 +42,7 @@ CREATE TABLE IF NOT EXISTS geyser_slot_events (
     dead_error TEXT
 );
 
-SELECT create_hypertable(
-    'geyser_slot_events',
-    'received_at',
-    if_not_exists => TRUE
-);
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname='timescaledb') THEN PERFORM create_hypertable('geyser_slot_events','received_at',if_not_exists=>TRUE); END IF; END $$;
 
 CREATE INDEX IF NOT EXISTS idx_geyser_slot_agent_time
 ON geyser_slot_events(agent_id, received_at DESC);
