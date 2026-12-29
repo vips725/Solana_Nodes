@@ -7,6 +7,8 @@ import {Input,Select} from './components/ui/input'
 import Sidebar from './components/Sidebar'
 import Explorer from './pages/Explorer'
 import Profile from './pages/Profile'
+import Incidents from './pages/Incidents'
+import Agents from './pages/Agents'
 import {fmt,pct,short,get,SourceTag} from './shared'
 function Galaxy(){const ref=useRef()
  useEffect(()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
@@ -40,7 +42,7 @@ function Header({live,onMenu}){
  <svg className="logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#14f195"/><stop offset="1" stopColor="#22d3ee"/></linearGradient></defs><path d="M10 8h24l-5 7H5zM14 20h24l-5 7H9zM10 32h24l-5 7H5z" fill="url(#lg)"/></svg>
  <div className="brand"><b>Validator Reliability</b><span>Solana intelligence</span></div>
  <span className="live"><span className="dot"/>{live}</span>
- <nav><a href="#/validators"><i>01</i>Validators</a><a href="#signals"><i>02</i>Signals</a><a href="#agents"><i>03</i>Agents</a><a href="https://github.com/vips725/Solana_Nodes" target="_blank" rel="noopener">GitHub</a></nav></div></header>}
+ <nav><a href="#/validators"><i>01</i>Validators</a><a href="#/incidents"><i>02</i>Incidents</a><a href="#/agents"><i>03</i>Agents</a><a href="https://github.com/vips725/Solana_Nodes" target="_blank" rel="noopener">GitHub</a></nav></div></header>}
 const Footer=()=><footer><div className="wrap">Solana Validator Reliability Engine — React · Tailwind · shadcn/ui · Rust · Tokio · gRPC · PostgreSQL · built by <a href="https://vips-dev.vercel.app" target="_blank" rel="noopener">Vipul Raj Shah</a>. Scores explain reliability; always verify before staking.</div></footer>
 function Overview({onMenu}){
  const [d,setD]=useState(null),[q,setQ]=useState(''),[grade,setGrade]=useState(''),[limit,setLimit]=useState(100),[sel,setSel]=useState(null),[sort,setSort]=useState(['stake',-1]),[copied,setCopied]=useState('')
@@ -102,11 +104,15 @@ function Overview({onMenu}){
 //   #/                      Overview (existing dashboard)
 //   #/validators            Validator Explorer
 //   #/validators/<identity> Validator profile
+//   #/incidents             Incident Intelligence
+//   #/agents                Agents & RPC
 //   #validators/#signals/#agents  Overview sections (old anchor links keep working)
 function parseRoute(){
  const h=location.hash
  if(h.startsWith('#/validators/'))return{name:'profile',identity:decodeURIComponent(h.slice('#/validators/'.length))}
  if(h==='#/validators')return{name:'validators'}
+ if(h==='#/incidents')return{name:'incidents'}
+ if(h==='#/agents')return{name:'agents-page'}
  if(h==='#signals')return{name:'signals',section:'signals'}
  if(h==='#agents')return{name:'agents',section:'agents'}
  if(h==='#validators')return{name:'overview',section:'validators'}
@@ -128,6 +134,8 @@ export default function App(){
   <Sidebar route={route.name} open={menuOpen} onClose={()=>setMenuOpen(false)}/>
   <div className="main">
    {(route.name==='overview'||route.name==='signals'||route.name==='agents')&&<Overview onMenu={openMenu}/>}
+   {route.name==='incidents'&&<><Header live="live · mainnet" onMenu={openMenu}/><Incidents/><Footer/></>}
+   {route.name==='agents-page'&&<><Header live="live · mainnet" onMenu={openMenu}/><Agents/><Footer/></>}
    {route.name==='validators'&&<><Header live="live · mainnet" onMenu={openMenu}/><Explorer/><Footer/></>}
    {route.name==='profile'&&<><Header live="live · mainnet" onMenu={openMenu}/><Profile identity={route.identity}/><Footer/></>}
   </div>

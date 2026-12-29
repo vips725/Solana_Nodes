@@ -131,7 +131,7 @@ export default function Explorer() {
 
     {d && <p className="mut page-note">
       Showing {fmt(Math.min(shown, rows.length))} of {fmt(rows.length)} matching · {fmt(d.vals.length)} loaded
-      {tracked && tracked > d.vals.length ? ` of ${fmt(tracked)} tracked (API returns max 500 per request)` : ''}
+      {tracked && tracked > d.vals.length ? ` of ${fmt(tracked)} tracked (API returns max 1000 per request)` : ''}
       {' '}· updated {d.at.toLocaleTimeString()} · auto-refresh 30s.
       “Behind cluster” is calculated from vote lag — the API has no direct delinquent flag per validator.
     </p>}

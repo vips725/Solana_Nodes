@@ -117,7 +117,8 @@ async fn list_validators(
     State(state): State<ApiState>,
     Query(query): Query<LimitQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    // Cap 1000 covers the full mainnet validator set (~700) in one request.
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let key = format!("validators:{limit}");
     if let Some(v) = state.cached(&key) { return Ok(Json(v)); }
     let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
@@ -192,7 +193,7 @@ async fn validators_explain(
     State(state): State<ApiState>,
     Query(query): Query<LimitQuery>,
 ) -> Result<Json<Vec<ScoreExplanation>>, (StatusCode, String)> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     // explain shares the 20s validators cache window via summary cache; compute is cheap
     let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
     let summary = state.database.get_dashboard_summary().await.map_err(internal_error)?;

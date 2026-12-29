@@ -3,8 +3,8 @@
 const ITEMS = [
   { route: 'overview', href: '#/', num: '01', label: 'Overview', hint: 'live dashboard' },
   { route: 'validators', href: '#/validators', num: '02', label: 'Validators', hint: 'explorer + profiles' },
-  { route: 'signals', href: '#signals', num: '03', label: 'Incidents', hint: 'anomalies & incidents' },
-  { route: 'agents', href: '#agents', num: '04', label: 'Agents & RPC', hint: 'collectors + endpoints' },
+  { route: 'incidents', href: '#/incidents', num: '03', label: 'Incidents', hint: 'anomalies & incidents' },
+  { route: 'agents-page', href: '#/agents', num: '04', label: 'Agents & RPC', hint: 'collectors + endpoints' },
 ]
 
 export default function Sidebar({ route, open, onClose }) {

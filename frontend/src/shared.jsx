@@ -15,14 +15,14 @@ const LABELS = { rpc: 'real RPC', agent: 'agent measurement', calc: 'calculated'
 export const SourceTag = ({ kind }) =>
   <span className={`srctag ${kind}`} title={`Data source: ${LABELS[kind] || kind}`}>{LABELS[kind] || kind}</span>
 
-// One shared load of validators + explanations + summary (API cap is 500),
+// One shared load of validators + explanations + summary (API cap is 1000, covers the full validator set),
 // cached for 25s so moving between pages does not refetch everything.
 let cache = null
 export function loadValidators(force = false) {
   if (!force && cache && Date.now() - cache.at < 25000) return cache.promise
   const promise = Promise.all([
-    get('/api/validators?limit=500'),
-    get('/api/validators/explain?limit=500'),
+    get('/api/validators?limit=1000'),
+    get('/api/validators/explain?limit=1000'),
     get('/api/dashboard/summary'),
   ]).then(([vals, expList, sum]) => ({
     vals,

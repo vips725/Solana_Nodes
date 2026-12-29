@@ -126,3 +126,6 @@ table.mini{min-width:520px}
 }
 @media(max-width:560px){.metrics{grid-template-columns:1fr}.gradebox{text-align:left;align-items:flex-start}.page{padding-top:30px}}
 @media(prefers-reduced-motion:reduce){.side{transition:none}}
+
+/* ---- Slice 2: incidents + agents ---- */
+.chart-scale{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:6px;font:500 11px 'IBM Plex Mono'}
