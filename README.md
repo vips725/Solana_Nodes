@@ -2,7 +2,7 @@
 
 **Validators can look fine from outside and still miss blocks. This system catches that — and explains it.**
 
-Distributed Rust monitoring agents collect real Solana mainnet data (validator votes, leader-slot production, stake, RPC latency) every 10 seconds, queue it in a durable SQLite outbox, and stream it over gRPC to a central engine. The engine scores every validator, detects anomalies, correlates reports across independent agents, stores time-series in PostgreSQL/TimescaleDB, and serves an Axum REST API.
+Distributed Rust monitoring agents collect real Solana mainnet data (validator votes, leader-slot production, stake, RPC latency) every 60 seconds, queue it in a durable SQLite outbox, and stream it over gRPC to a central engine. The engine scores every validator, detects anomalies, correlates reports across independent agents, stores time-series in PostgreSQL/TimescaleDB, and serves an Axum REST API.
 
 ## The differentiator: explainable reliability
 
@@ -58,3 +58,9 @@ Deploy: `Dockerfile` + `render.yaml` (Render free web service, health `/api/heal
 Frontend console (real API data) -> Anchor attestation registry on devnet -> multi-region agents -> gRPC TLS/auth.
 
 Built by Vipul Raj Shah - Colosseum Eternal sprint
+
+## Data retention (Neon free-tier storage)
+
+Every cycle writes ~640 validator rows + ~640 score rows, so without pruning the free 1.07 GB Neon quota fills in days and ingestion stalls (observed 2026-12-29: dashboard served a ~16 h-old batch). The server therefore runs a background retention task (`src/storage/retention.rs`): once at startup, then hourly, it deletes rows older than each table's window in small batches (default 5,000) and runs a plain `VACUUM` (never `VACUUM FULL`) after large deletes so freed space is reused by new inserts. Note: deleting rows may not instantly shrink Neon's *reported* project size (Neon keeps storage history; the monthly quota resets on its own cycle) — reuse of freed pages is what keeps ingestion running. Only run `VACUUM FULL` manually in a maintenance window; it locks the table while rewriting it.
+
+Defaults (env-overridable, see `.env.example`): collection every 60 s (`COLLECTION_INTERVAL_SECS`, was 10 s); validator observations + reliability scores kept 12 h, anomalies 24 h (also deduped at ingest to one row per agent+validator+code per hour), RPC/Agave samples 48 h, Geyser events 24 h, cluster snapshots + agent batches 7 d. These cover every window the API queries (15 min–24 h) and fit the free quota; raise them on a bigger database plan.

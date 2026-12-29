@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::env;
 use std::net::SocketAddr;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -33,6 +35,12 @@ struct MonitoringService {
     database: Database,
     rpc_detector: Mutex<RpcLatencyDetector>,
     cross_agent: Mutex<CrossAgentCorrelator>,
+    /// Last time each (agent, entity, code) anomaly was stored. A
+    /// delinquent validator otherwise re-emits the identical anomaly
+    /// every collection cycle (~200k rows/day observed 2026-12-29),
+    /// which helped fill the free Neon quota. In-memory only: a server
+    /// restart allows one fresh emission per anomaly, which is fine.
+    anomaly_last_stored: Mutex<HashMap<(String, String, String), Instant>>,
 }
 
 impl MonitoringService {
@@ -41,6 +49,7 @@ impl MonitoringService {
             database,
             rpc_detector: Mutex::new(RpcLatencyDetector::default()),
             cross_agent: Mutex::new(CrossAgentCorrelator::default()),
+            anomaly_last_stored: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -298,6 +307,40 @@ impl MonitoringIngestor for MonitoringService {
             anomalies.extend(rpc_anomalies);
         }
 
+        // Dedupe anomalies: store at most one row per
+        // (agent, entity, code) per cooldown (default 1h, env
+        // ANOMALY_DEDUPE_SECS; 0 disables). Detection/correlation above
+        // still see every anomaly — only storage is throttled.
+        {
+            let cooldown_secs = env::var("ANOMALY_DEDUPE_SECS")
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .unwrap_or(3_600);
+            if cooldown_secs > 0 {
+                let cooldown = Duration::from_secs(cooldown_secs);
+                let now = Instant::now();
+                let mut last_stored = self
+                    .anomaly_last_stored
+                    .lock()
+                    .map_err(|_| Status::internal("Anomaly dedupe lock failed"))?;
+                // Drop expired entries so the map stays bounded.
+                last_stored.retain(|_, stored_at| now.duration_since(*stored_at) < cooldown);
+                anomalies.retain(|anomaly| {
+                    let key = (
+                        batch.agent_id.clone(),
+                        anomaly.entity.clone(),
+                        anomaly.code.clone(),
+                    );
+                    if last_stored.contains_key(&key) {
+                        false
+                    } else {
+                        last_stored.insert(key, now);
+                        true
+                    }
+                });
+            }
+        }
+
         // Persist the complete batch transactionally.
         let inserted = self
             .database
@@ -363,6 +406,11 @@ pub async fn run_server() -> Result<()> {
 
     // Connect to PostgreSQL.
     let database = Database::connect(&database_url).await?;
+
+    // Start the retention/prune task (runs immediately, then hourly):
+    // deletes rows past each table's retention window so the free Neon
+    // storage quota cannot fill up and stall ingestion again.
+    crate::storage::retention::spawn_retention_task(database.clone());
 
     // Start the persistent stale-agent detection task.
     let stale_database = database.clone();

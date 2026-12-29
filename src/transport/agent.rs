@@ -19,7 +19,10 @@ use crate::transport::proto::monitoring::{
     monitoring_ingestor_client::MonitoringIngestorClient,
 };
 
-const COLLECTION_INTERVAL_SECONDS: u64 = 10;
+// Default 60s (was 10s): ~640 validators x 2 tables per cycle filled the
+// free 1.07 GB Neon quota in days. 60s is still near-real-time for grades
+// and cuts write volume 6x. Override with COLLECTION_INTERVAL_SECS.
+const DEFAULT_COLLECTION_INTERVAL_SECONDS: u64 = 60;
 const HEARTBEAT_INTERVAL_SECONDS: u64 = 15;
 const MAX_PENDING_BATCHES: usize = 1_000;
 
@@ -103,7 +106,13 @@ pub async fn run_agent() -> Result<()> {
 
     let sequence = AtomicU64::new(1);
 
-    let mut interval = tokio::time::interval(Duration::from_secs(COLLECTION_INTERVAL_SECONDS));
+    let collection_interval_seconds = env::var("COLLECTION_INTERVAL_SECS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_COLLECTION_INTERVAL_SECONDS);
+    println!("Collection interval: {collection_interval_seconds}s");
+    let mut interval = tokio::time::interval(Duration::from_secs(collection_interval_seconds));
 
     println!("Monitoring agent started.");
     println!("Agent ID: {agent_id}");

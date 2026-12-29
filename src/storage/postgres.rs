@@ -38,6 +38,11 @@ impl Database {
         Ok(Self { pool })
     }
 
+    /// Pool access for the retention task (batched deletes + VACUUM).
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     pub async fn save_rpc_observations(&self, observations: &[RpcObservation]) -> Result<()> {
         let mut tx = self.pool.begin().await?;
 
