@@ -29,7 +29,7 @@ function Galaxy(){const ref=useRef()
   const pulsePts=new THREE.Points(pg,new THREE.PointsMaterial({color:0x67e8f9,size:.11,transparent:true}))
   const grp=new THREE.Group();grp.add(nodes,cnodes,links,core,pulsePts);sc.add(grp)
   let mx=0,my=0;const pm=e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5};addEventListener('pointermove',pm)
-  const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;ren.setSize(w,h,false);ren.setPixelRatio(Math.min(devicePixelRatio,2));cam.aspect=w/h;cam.updateProjectionMatrix();grp.position.x=w<820?0:3.1;grp.position.y=w<820?-1.6:0}
+  const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;ren.setSize(w,h,false);ren.setPixelRatio(Math.min(devicePixelRatio,2));cam.aspect=w/h;cam.updateProjectionMatrix();grp.position.x=w<820?0:2.55;grp.position.y=w<820?-1.6:0}
   size();addEventListener('resize',size);let raf
   const tick=t=>{raf=requestAnimationFrame(tick);grp.rotation.y=t*.00012+mx*.6;grp.rotation.x=my*.45;core.rotation.y=-t*.0002
    pulses.forEach((p,i)=>{p.t+=p.v;if(p.t>1){p.t=0;p.s=segs[Math.floor(Math.random()*segs.length)]}const[a,b]=p.s;ppos[i*3]=a.x+(b.x-a.x)*p.t;ppos[i*3+1]=a.y+(b.y-a.y)*p.t;ppos[i*3+2]=a.z+(b.z-a.z)*p.t})
