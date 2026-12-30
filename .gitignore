@@ -9,3 +9,7 @@ cargo-errors.txt
 
 frontend/node_modules/
 frontend/dist/
+
+anchor/target/
+anchor/.anchor/
+anchor/**/target/

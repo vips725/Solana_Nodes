@@ -10,6 +10,9 @@ import Profile from './pages/Profile'
 import Incidents from './pages/Incidents'
 import Agents from './pages/Agents'
 import Analytics from './pages/Analytics'
+import Attestation from './pages/Attestation'
+import ApiDocs from './pages/ApiDocs'
+import Staker from './pages/Staker'
 import {fmt,pct,short,get,SourceTag} from './shared'
 function Galaxy(){const ref=useRef()
  useEffect(()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
@@ -43,7 +46,7 @@ function Header({live,onMenu}){
  <svg className="logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#14f195"/><stop offset="1" stopColor="#22d3ee"/></linearGradient></defs><path d="M10 8h24l-5 7H5zM14 20h24l-5 7H9zM10 32h24l-5 7H5z" fill="url(#lg)"/></svg>
  <div className="brand"><b>Validator Reliability</b><span>Solana intelligence</span></div>
  <span className="live"><span className="dot"/>{live}</span>
- <nav><a href="#/validators"><i>01</i>Validators</a><a href="#/incidents"><i>02</i>Incidents</a><a href="#/analytics"><i>03</i>Analytics</a><a href="#/agents"><i>04</i>Agents</a><a href="https://github.com/vips725/Solana_Nodes" target="_blank" rel="noopener">GitHub</a></nav></div></header>}
+ <nav><a href="#/validators"><i>01</i>Validators</a><a href="#/staker"><i>02</i>Staker</a><a href="#/attestation"><i>03</i>Proof</a><a href="#/api"><i>04</i>API</a><a href="https://github.com/vips725/Solana_Nodes" target="_blank" rel="noopener">GitHub</a></nav></div></header>}
 const Footer=()=><footer><div className="wrap">Solana Validator Reliability Engine — React · Tailwind · shadcn/ui · Rust · Tokio · gRPC · PostgreSQL · built by <a href="https://vips-dev.vercel.app" target="_blank" rel="noopener">Vipul Raj Shah</a>. Scores explain reliability; always verify before staking.</div></footer>
 function Overview({onMenu}){
  const [d,setD]=useState(null),[q,setQ]=useState(''),[grade,setGrade]=useState(''),[limit,setLimit]=useState(100),[sel,setSel]=useState(null),[sort,setSort]=useState(['stake',-1]),[copied,setCopied]=useState('')
@@ -97,7 +100,7 @@ function Overview({onMenu}){
   <div style={{marginTop:16}}>{[['Reliability score',((e?.score??sel.reliability_score)?.toFixed(1)??'—')+' / 100','calc'],['Activated stake',fmt(Math.round(sel.activated_stake/1e9))+' SOL','rpc'],['Stake at risk',e?fmt(Math.round(e.stake_at_risk_lamports/1e9))+' SOL':'—','calc'],['Commission',sel.commission+'%','rpc'],['Block production',pct(sel.production_rate),'calc'],['Assigned / produced / missed',`${fmt(sel.assigned_slots)} / ${fmt(sel.produced_blocks)} / ${fmt(sel.missing_slots)}`,'rpc'],['Weakest component',e?.weakest_component||'—','engine']].map(([k,v,t])=><div className="kv" key={k}><span>{k} <SourceTag kind={t}/></span><b className="mono">{v}</b></div>)}</div>
   <h3 style={{fontSize:16,marginTop:22}}>Why this score</h3>
   {e?.reasons?.length?e.reasons.map((r,i)=><div className="reason" key={i}>{r}</div>):<div className="reason">No weaknesses detected in the current window.</div>}
-  {e&&<><h3 style={{fontSize:16,marginTop:22}}>Snapshot proof (SHA-256)</h3><div className="hash">{e.snapshot_hash}</div><p className="mut" style={{marginTop:8}}>Anyone can recompute it; the Anchor phase anchors this same payload on-chain.</p></>}
+  {e&&<><h3 style={{fontSize:16,marginTop:22}}>Snapshot proof (SHA-256)</h3><div className="hash">{e.snapshot_hash}</div><p className="mut" style={{marginTop:8}}>Anyone can recompute it in the browser on the Attestation page; the Anchor program anchors this same payload on-chain.</p></>}
  </div></div>}
  </>}
 
@@ -108,6 +111,9 @@ function Overview({onMenu}){
 //   #/incidents             Incident Intelligence
 //   #/analytics             Network Analytics
 //   #/agents                Agents & RPC
+//   #/attestation           Anchor attestation proof (browser hash verify)
+//   #/api                   Public API + SDK docs
+//   #/staker                Wallet staker view (read-only)
 //   #validators/#signals/#agents  Overview sections (old anchor links keep working)
 function parseRoute(){
  const h=location.hash
@@ -116,6 +122,9 @@ function parseRoute(){
  if(h==='#/incidents')return{name:'incidents'}
  if(h==='#/analytics')return{name:'analytics'}
  if(h==='#/agents')return{name:'agents-page'}
+ if(h==='#/attestation')return{name:'attestation'}
+ if(h==='#/api')return{name:'api-docs'}
+ if(h==='#/staker')return{name:'staker'}
  if(h==='#signals')return{name:'signals',section:'signals'}
  if(h==='#agents')return{name:'agents',section:'agents'}
  if(h==='#validators')return{name:'overview',section:'validators'}
@@ -141,6 +150,9 @@ export default function App(){
    {route.name==='analytics'&&<><Header live="live · mainnet" onMenu={openMenu}/><Analytics/><Footer/></>}
    {route.name==='agents-page'&&<><Header live="live · mainnet" onMenu={openMenu}/><Agents/><Footer/></>}
    {route.name==='validators'&&<><Header live="live · mainnet" onMenu={openMenu}/><Explorer/><Footer/></>}
+   {route.name==='attestation'&&<><Header live="live · mainnet" onMenu={openMenu}/><Attestation/><Footer/></>}
+   {route.name==='api-docs'&&<><Header live="live · mainnet" onMenu={openMenu}/><ApiDocs/><Footer/></>}
+   {route.name==='staker'&&<><Header live="live · mainnet" onMenu={openMenu}/><Staker/><Footer/></>}
    {route.name==='profile'&&<><Header live="live · mainnet" onMenu={openMenu}/><Profile identity={route.identity}/><Footer/></>}
   </div>
  </div>}

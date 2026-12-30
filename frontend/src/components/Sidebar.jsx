@@ -6,6 +6,9 @@ const ITEMS = [
   { route: 'incidents', href: '#/incidents', num: '03', label: 'Incidents', hint: 'anomalies & incidents' },
   { route: 'analytics', href: '#/analytics', num: '04', label: 'Analytics', hint: 'network charts' },
   { route: 'agents-page', href: '#/agents', num: '05', label: 'Agents & RPC', hint: 'collectors + endpoints' },
+  { route: 'staker', href: '#/staker', num: '06', label: 'Staker View', hint: 'your wallet, graded' },
+  { route: 'attestation', href: '#/attestation', num: '07', label: 'Attestation', hint: 'Anchor proof + hash' },
+  { route: 'api-docs', href: '#/api', num: '08', label: 'API & SDK', hint: 'build on the scores' },
 ]
 
 export default function Sidebar({ route, open, onClose }) {

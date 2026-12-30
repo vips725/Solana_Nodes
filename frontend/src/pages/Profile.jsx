@@ -125,7 +125,7 @@ export default function Profile({ identity }) {
             <h3 style={{ fontSize: 16, marginTop: 22 }}>Snapshot proof (SHA-256) <SourceTag kind="engine" /></h3>
             <div className="hash">{e.snapshot_hash}</div>
             <p className="mut" style={{ marginTop: 8 }}>Hash of the canonical snapshot payload below.
-              Anyone can recompute it; the Anchor phase anchors this same payload on-chain.</p>
+              Anyone can recompute it in the browser on the Attestation page; the Anchor program anchors this same payload on-chain.</p>
             <div className="hash" style={{ marginTop: 8 }}>{e.snapshot_payload}</div>
           </>}
         </Card>

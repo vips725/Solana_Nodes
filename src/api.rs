@@ -3,16 +3,12 @@ use std::{collections::HashMap, env, sync::{Arc, Mutex}, time::{Duration, Instan
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
-    body::Body,
     extract::{Path, Query, State},
-    http::{Request, StatusCode, header::AUTHORIZATION},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    http::StatusCode,
     routing::get,
 };
 use serde::Deserialize;
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use tower_http::{cors::{AllowOrigin, CorsLayer}, services::{ServeDir, ServeFile}};
 
 use crate::intelligence::explain::{ScoreExplanation, explain};
@@ -58,34 +54,6 @@ fn internal_error(error: anyhow::Error) -> (StatusCode, String) {
         StatusCode::INTERNAL_SERVER_ERROR,
         "Internal server error".to_string(),
     )
-}
-
-async fn authenticate(
-    State(expected_key): State<Arc<String>>,
-    request: Request<Body>,
-    next: Next,
-) -> Response {
-    let supplied_key = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-
-    let authenticated = supplied_key
-        .map(|supplied| bool::from(supplied.as_bytes().ct_eq(expected_key.as_bytes())))
-        .unwrap_or(false);
-
-    if !authenticated {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "error": "Missing or invalid API key"
-            })),
-        )
-            .into_response();
-    }
-
-    next.run(request).await
 }
 
 // Public liveness endpoint. This tells clients the HTTP process is responding.
@@ -188,13 +156,11 @@ async fn validator_history(
 }
 
 
-/// Differentiator: explainable score + stake-at-risk + attestation snapshot.
-async fn validators_explain(
-    State(state): State<ApiState>,
-    Query(query): Query<LimitQuery>,
-) -> Result<Json<Vec<ScoreExplanation>>, (StatusCode, String)> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    // explain shares the 20s validators cache window via summary cache; compute is cheap
+/// Shared explain computation: score every latest validator observation.
+async fn compute_explanations(
+    state: &ApiState,
+    limit: i64,
+) -> Result<Vec<ScoreExplanation>, (StatusCode, String)> {
     let rows = state.database.get_latest_validators(limit).await.map_err(internal_error)?;
     let summary = state.database.get_dashboard_summary().await.map_err(internal_error)?;
     let current_slot = summary["cluster"]["current_slot"].as_i64().unwrap_or(0).max(0) as u64;
@@ -211,7 +177,106 @@ async fn validators_explain(
         production_rate: r.production_rate,
     }).collect();
     let assessments = assess_validators(current_slot, &observations);
-    Ok(Json(assessments.iter().zip(&observations).map(|(a, o)| explain(a, o, current_slot)).collect()))
+    Ok(assessments.iter().zip(&observations).map(|(a, o)| explain(a, o, current_slot)).collect())
+}
+
+/// Differentiator: explainable score + stake-at-risk + attestation snapshot.
+async fn validators_explain(
+    State(state): State<ApiState>,
+    Query(query): Query<LimitQuery>,
+) -> Result<Json<Vec<ScoreExplanation>>, (StatusCode, String)> {
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    Ok(Json(compute_explanations(&state, limit).await?))
+}
+
+/// Anchor attestation program (devnet). Source: anchor/ in the repo.
+/// Deployment status is reported honestly: until a deployment transaction
+/// exists the status stays "pending-devnet" and no on-chain attestation
+/// is claimed — the verifiable proof is the SHA-256 snapshot itself.
+pub const ANCHOR_PROGRAM_ID: &str = "6j1Jy1fugnuwJzafhVu7JGjhsC5CquDCv8zYF2H8sEHe";
+
+/// One validator's attestation snapshot: canonical payload, its SHA-256,
+/// and the exact fields the Anchor `record_attestation` instruction anchors.
+async fn validator_attestation(
+    State(state): State<ApiState>,
+    Path(identity): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let explanations = compute_explanations(&state, 1000).await?;
+    let found = explanations.into_iter().find(|e| e.identity == identity);
+    match found {
+        Some(e) => {
+            // payload = v1|identity|vote|score|slot|stake|commission|stake_at_risk
+            let parts: Vec<&str> = e.snapshot_payload.split('|').collect();
+            let field = |i: usize| parts.get(i).copied().unwrap_or("");
+            Ok(Json(json!({
+                "identity": e.identity,
+                "grade": e.grade,
+                "score": e.score,
+                "verdict": e.verdict,
+                "reasons": e.reasons,
+                "weakest_component": e.weakest_component,
+                "stake_at_risk_lamports": e.stake_at_risk_lamports,
+                "snapshot_payload": e.snapshot_payload,
+                "snapshot_hash": e.snapshot_hash,
+                "hash_algorithm": "SHA-256",
+                "verify": "sha256(snapshot_payload) == snapshot_hash",
+                "anchor": {
+                    "program_id": ANCHOR_PROGRAM_ID,
+                    "cluster": "devnet",
+                    "deployment_status": "pending-devnet",
+                    "instruction": "record_attestation",
+                    "pda_seeds": ["attestation", "validator_identity", "slot_le_bytes"],
+                    "fields": {
+                        "validator_identity": field(1),
+                        "vote_account": field(2),
+                        "score_bps": (e.score * 100.0).round() as u64,
+                        "slot": field(4).parse::<u64>().unwrap_or(0),
+                        "activated_stake_lamports": field(5).parse::<u64>().unwrap_or(0),
+                        "commission": field(6).parse::<u64>().unwrap_or(0),
+                        "stake_at_risk_lamports": e.stake_at_risk_lamports,
+                    },
+                    "note": "Program source is in the repo (anchor/) and BPF-builds; devnet deployment pending faucet SOL. No on-chain attestation is claimed until a deployment tx exists."
+                },
+                "data_sources": {
+                    "stake_commission_slot": "real RPC",
+                    "score_stake_at_risk": "calculated",
+                    "grade_verdict_reasons": "engine-generated"
+                }
+            })))
+        }
+        None => Err((
+            StatusCode::NOT_FOUND,
+            "Validator not in the current tracked snapshot".to_string(),
+        )),
+    }
+}
+
+/// Machine-readable description of the public read-only API.
+async fn openapi() -> Json<serde_json::Value> {
+    let route = |summary: &str| json!({ "get": { "summary": summary, "responses": { "200": { "description": "OK" } } } });
+    Json(json!({
+        "openapi": "3.0.3",
+        "info": {
+            "title": "Solana Validator Reliability API",
+            "version": "1.0.0",
+            "description": "Public read-only API: explainable validator reliability scores, reasons, stake-at-risk and SHA-256 attestation snapshots. Stake/commission/slot are real Solana RPC data; score/stake-at-risk are calculated; grade/verdict/reasons are engine-generated. No API key. Responses cached ~20s; poll gently."
+        },
+        "servers": [{ "url": "https://solana-validator.onrender.com" }],
+        "paths": {
+            "/api/health": route("Liveness"),
+            "/api/dashboard/summary": route("Cluster summary + mean reliability"),
+            "/api/validators": route("Latest validator observations (?limit=1..1000)"),
+            "/api/validators/explain": route("Grade, verdict, reasons, stake-at-risk, snapshot hash (?limit=1..1000)"),
+            "/api/validators/{identity}/attestation": route("One validator attestation snapshot + Anchor fields"),
+            "/api/validators/{identity}/history": route("Validator production history (?limit=1..500)"),
+            "/api/anomalies": route("Anomaly feed (?limit=1..500)"),
+            "/api/incidents": route("Correlated incidents (?limit=1..500)"),
+            "/api/agents": route("Collector agent heartbeats"),
+            "/api/rpc/summary": route("RPC endpoint health summary"),
+            "/api/metrics/timeseries": route("Cluster time series (?hours=1..168)"),
+            "/api/openapi.json": route("This OpenAPI description")
+        }
+    }))
 }
 
 async fn metrics_timeseries(
@@ -230,46 +295,28 @@ async fn metrics_timeseries(
 }
 
 fn cors_layer() -> CorsLayer {
-    // CORS_ALLOWED_ORIGINS=https://app.example.com,http://localhost:5173
-    // Unset = localhost dev origins only, never permissive in production.
-    let origins = env::var("CORS_ALLOWED_ORIGINS")
-        .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".to_string());
-    let parsed: Vec<axum::http::HeaderValue> = origins
-        .split(',')
-        .filter_map(|o| o.trim().parse::<axum::http::HeaderValue>().ok())
-        .collect();
-    let allow_origin = if parsed.is_empty() {
-        AllowOrigin::any()
-    } else {
-        AllowOrigin::list(parsed)
-    };
+    // Public read-only API: any origin may GET. All data served is public
+    // mainnet data + derived scores; there are no write routes and no
+    // credentials/cookies involved, so permissive CORS is safe here and
+    // lets wallets/dashboards use the SDK straight from the browser.
     CorsLayer::new()
-        .allow_origin(allow_origin)
-        .allow_methods(tower_http::cors::Any)
+        .allow_origin(AllowOrigin::any())
+        .allow_methods([axum::http::Method::GET])
 }
 
 pub async fn run_api(database: Database) -> Result<()> {
     let bind_address = env::var("HTTP_BIND_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", env::var("PORT").unwrap_or_else(|_| "8080".to_string())));
 
-    let _api_key =
-        env::var("API_KEY").unwrap_or_else(|_| "change-this-development-api-key".to_string());
-
-    if _api_key == "change-this-development-api-key"
-        && env::var("ALLOW_DEV_API_KEY").as_deref() != Ok("1")
-    {
-        anyhow::bail!(
-            "API_KEY is unset/default. Set a strong API_KEY, or ALLOW_DEV_API_KEY=1 for local dev only."
-        );
-    }
-
+    
     let state = ApiState { database, cache: Arc::new(Mutex::new(HashMap::new())) };
 
-    // Everything in this router, except /api/health, requires a Bearer token.
-    let protected_routes = Router::new()
+    // Public read-only API (see #/api docs page + sdk/). No write routes.
+    let public_routes = Router::new()
         .route("/dashboard/summary", get(dashboard_summary))
         .route("/agents", get(list_agents))
         .route("/validators", get(list_validators))
         .route("/validators/explain", get(validators_explain))
+        .route("/validators/{identity}/attestation", get(validator_attestation))
         .route("/validators/{identity}/history", get(validator_history))
         .route("/anomalies", get(list_anomalies))
         .route("/incidents", get(list_incidents))
@@ -280,7 +327,8 @@ pub async fn run_api(database: Database) -> Result<()> {
     let app = Router::new()
         .fallback_service(ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")))
         .route("/api/health", get(health))
-        .nest("/api", protected_routes)
+        .route("/api/openapi.json", get(openapi))
+        .nest("/api", public_routes)
         .layer(cors_layer());
 
     // Warm cache so first visitor does not pay the heavy query.

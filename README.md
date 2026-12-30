@@ -11,7 +11,7 @@ Most explorers show numbers. `GET /api/validators/explain` answers what a staker
 - **Grade + verdict** (A-F) in plain language
 - **Why** — reasons weakest-first ("Missed 40 of 100 assigned leader slots", "Vote is 500 slots behind")
 - **Stake at risk** — lamports exposed to the reliability gap
-- **Attestation-ready snapshot** — canonical payload + SHA-256 hash anyone can re-verify; the Anchor program (next phase) anchors the same payload on-chain per validator/epoch
+- **Attestation-ready snapshot** — canonical payload + SHA-256 hash anyone can re-verify; the Anchor program in `anchor/` anchors the same payload on-chain per validator/slot (devnet deployment pending faucet SOL — labelled honestly in the UI/API until a tx exists)
 
 Reliability score = 60% block production + 25% vote freshness + 15% root freshness (production only judged with >=20 assigned slots).
 
@@ -36,16 +36,18 @@ Optional: Prometheus/Agave metrics collector, Yellowstone Geyser (`--features ge
 | `GET /api/dashboard/summary` | cluster + mean reliability |
 | `GET /api/validators?limit=` | latest validator observations + scores |
 | `GET /api/validators/explain?limit=` | grade, verdict, reasons, stake-at-risk, snapshot hash |
+| `GET /api/validators/{identity}/attestation` | snapshot payload + hash + Anchor fields |
 | `GET /api/validators/{identity}/history` | production history |
+| `GET /api/openapi.json` | OpenAPI description |
 | `GET /api/anomalies`, `/api/incidents` | anomaly feed, cross-agent incidents |
 | `GET /api/agents`, `/api/rpc/summary`, `/api/metrics/timeseries` | agent heartbeats, RPC health, cluster series |
 
-All except health need `Authorization: Bearer $API_KEY`. Server refuses to start with a default key unless `ALLOW_DEV_API_KEY=1` (local only).
+Public and read-only — no API key. Dashboard docs at `#/api`; zero-dependency JS SDK in `sdk/validator-reliability.js`. Responses cached ~20s; poll gently.
 
 ## Run
 
 ```bash
-cp .env.example .env   # set DATABASE_URL + API_KEY
+cp .env.example .env   # set DATABASE_URL
 docker compose up -d   # TimescaleDB (set POSTGRES_PASSWORD)
 APP_MODE=all cargo run # server + agent, mainnet RPC
 cargo test             # scoring / anomaly / explainability tests
@@ -53,9 +55,17 @@ cargo test             # scoring / anomaly / explainability tests
 
 Deploy: `Dockerfile` + `render.yaml` (Render free web service, health `/api/health`, `DATABASE_URL` from Neon/Render Postgres).
 
+## Dashboard
+
+Live: https://solana-validator.onrender.com — Overview, Validator Explorer + profiles,
+Incidents, Analytics, Agents & RPC, **Staker View** (`#/staker`, read-only wallet stake
+grading), **Attestation** (`#/attestation`, browser SHA-256 verification + Anchor proof),
+**API & SDK** (`#/api`). Every metric is tagged by data reality: real RPC / agent
+measurement / calculated / engine-generated.
+
 ## Roadmap
 
-Frontend console (real API data) -> Anchor attestation registry on devnet -> multi-region agents -> gRPC TLS/auth.
+Anchor attestation registry devnet deployment (program in `anchor/`, pending faucet SOL) -> webhooks -> multi-region agents -> gRPC TLS/auth.
 
 Built by Vipul Raj Shah - Colosseum Eternal sprint
 
