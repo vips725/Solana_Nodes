@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Badge } from '../components/ui/badge'
 import { Card, CardTitle } from '../components/ui/card'
-import { fmt, pct, sol, get, loadValidators, voteLag, SourceTag } from '../shared'
+import { fmt, pct, sol, get, loadValidators, voteLag, SourceTag, WalletRiskBadge } from '../shared'
 
 // Tiny line chart of block production over time. No chart library needed.
 function Sparkline({ points }) {
@@ -88,6 +88,8 @@ export default function Profile({ identity }) {
             <button className="copy" aria-label="Copy vote account" onClick={() => copy(v.vote_account, 'vote')}>
               {copied === 'vote' ? '✓ copied' : '⧉ copy'}</button>
           </p>
+          <WalletRiskBadge address={v.identity} label="Operator wallet risk" />
+          <WalletRiskBadge address={v.vote_account} label="Vote account risk" />
         </div>
         {e && <div className="gradebox">
           <Badge className={e.grade}>Grade {e.grade}</Badge>

@@ -24,8 +24,11 @@ struct ApiState {
 }
 impl ApiState {
     fn cached(&self, key: &str) -> Option<serde_json::Value> {
+        self.cached_for(key, 20)
+    }
+    fn cached_for(&self, key: &str, secs: u64) -> Option<serde_json::Value> {
         let c = self.cache.lock().unwrap();
-        c.get(key).filter(|(t, _)| t.elapsed() < Duration::from_secs(20)).map(|(_, v)| v.clone())
+        c.get(key).filter(|(t, _)| t.elapsed() < Duration::from_secs(secs)).map(|(_, v)| v.clone())
     }
     fn store(&self, key: &str, v: serde_json::Value) {
         self.cache.lock().unwrap().insert(key.to_string(), (Instant::now(), v));
@@ -251,6 +254,114 @@ async fn validator_attestation(
     }
 }
 
+/// Wallet risk from Webacy (external API, free tier).
+/// Simple words: give a wallet address, Webacy says how risky it looks.
+/// Honest states only: no API key -> configured:false and NO fake score;
+/// Webacy still analysing (202) -> status "pending"; rate limited (429)
+/// -> status "rate_limited". Successful answers are cached for 1 hour so
+/// we stay well inside the free tier. The key stays server-side in the
+/// WEBACY_API_KEY env var and is never sent to the browser.
+async fn wallet_risk(
+    State(state): State<ApiState>,
+    Path(address): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let address = address.trim().to_string();
+    let valid = (32..=44).contains(&address.len())
+        && address.chars().all(|c| "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".contains(c));
+    if !valid {
+        return (StatusCode::BAD_REQUEST, Json(json!({
+            "configured": true, "source": "webacy", "status": "invalid_address",
+            "address": address,
+            "message": "That does not look like a Solana wallet address."
+        })));
+    }
+
+    let api_key = env::var("WEBACY_API_KEY").unwrap_or_default();
+    if api_key.trim().is_empty() {
+        return (StatusCode::OK, Json(json!({
+            "configured": false, "source": "webacy", "status": "not_configured",
+            "address": address, "chain": "sol",
+            "message": "Webacy wallet-risk is not configured yet (free API key pending). No risk score is shown rather than a made-up one."
+        })));
+    }
+
+    let cache_key = format!("wallet-risk:{address}");
+    if let Some(v) = state.cached_for(&cache_key, 3600) {
+        return (StatusCode::OK, Json(v));
+    }
+
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
+        Ok(c) => c,
+        Err(_) => return (StatusCode::OK, Json(json!({
+            "configured": true, "source": "webacy", "status": "error", "address": address,
+            "message": "Could not start the Webacy request. Try again shortly."
+        }))),
+    };
+    let resp = client
+        .get(format!("https://api.webacy.com/addresses/{address}?chain=sol"))
+        .header("x-api-key", api_key.trim())
+        .send()
+        .await;
+
+    let resp = match resp {
+        Ok(r) => r,
+        Err(_) => return (StatusCode::OK, Json(json!({
+            "configured": true, "source": "webacy", "status": "error", "address": address,
+            "message": "Webacy could not be reached. Try again shortly."
+        }))),
+    };
+
+    match resp.status().as_u16() {
+        202 => (StatusCode::OK, Json(json!({
+            "configured": true, "source": "webacy", "status": "pending",
+            "address": address, "chain": "sol",
+            "message": "Webacy is still analysing this wallet. Check again in a minute."
+        }))),
+        429 => (StatusCode::OK, Json(json!({
+            "configured": true, "source": "webacy", "status": "rate_limited",
+            "address": address, "chain": "sol",
+            "message": "Webacy free-tier limit hit for now. Cached results still show; new wallets can be checked later."
+        }))),
+        200..=299 => {
+            let body: serde_json::Value = resp.json().await.unwrap_or_default();
+            // Webacy field names have shifted between versions; read both
+            // spellings and only pass through values that are really there.
+            let pick = |keys: &[&str]| keys.iter().find_map(|k| body.get(*k)).cloned();
+            let count_obj = body.get("count").cloned().unwrap_or_default();
+            let count_num = |keys: &[&str]| keys.iter()
+                .find_map(|k| count_obj.get(*k).or_else(|| body.get(*k)))
+                .and_then(|v| v.as_i64());
+            let issues: Vec<serde_json::Value> = body.get("issues")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().take(10).map(|i| json!({
+                    "name": i.get("name").or_else(|| i.get("title")).or_else(|| i.get("description")),
+                    "severity": i.get("severity").or_else(|| i.get("risk")),
+                })).collect())
+                .unwrap_or_default();
+            let result = json!({
+                "configured": true, "source": "webacy", "status": "ok",
+                "address": address, "chain": "sol",
+                "overall_risk": pick(&["overallRisk", "overall_risk", "riskScore", "risk_score"]),
+                "count": count_obj.get("total").cloned()
+                    .or_else(|| if count_obj.is_number() { Some(count_obj.clone()) } else { None }),
+                "medium": count_num(&["medium", "mediumCount"]),
+                "high": count_num(&["high", "highCount"]),
+                "issues": issues,
+                "is_contract": pick(&["isContract", "is_contract"]),
+                "analyzed_at": pick(&["analyzed_at", "analyzedAt", "updatedAt", "updated_at"]),
+                "data_source": "Webacy risk-intelligence API (external)"
+            });
+            state.store(&cache_key, result.clone());
+            (StatusCode::OK, Json(result))
+        }
+        code => (StatusCode::OK, Json(json!({
+            "configured": true, "source": "webacy", "status": "error",
+            "address": address, "chain": "sol",
+            "message": format!("Webacy returned HTTP {code}. No risk score is shown rather than a made-up one.")
+        }))),
+    }
+}
+
 /// Machine-readable description of the public read-only API.
 async fn openapi() -> Json<serde_json::Value> {
     let route = |summary: &str| json!({ "get": { "summary": summary, "responses": { "200": { "description": "OK" } } } });
@@ -274,6 +385,7 @@ async fn openapi() -> Json<serde_json::Value> {
             "/api/agents": route("Collector agent heartbeats"),
             "/api/rpc/summary": route("RPC endpoint health summary"),
             "/api/metrics/timeseries": route("Cluster time series (?hours=1..168)"),
+            "/api/wallet-risk/{address}": route("Wallet risk via Webacy API (external source; configured:false until free WEBACY_API_KEY is set, never fake data)"),
             "/api/openapi.json": route("This OpenAPI description")
         }
     }))
@@ -322,6 +434,7 @@ pub async fn run_api(database: Database) -> Result<()> {
         .route("/incidents", get(list_incidents))
         .route("/rpc/summary", get(rpc_summary))
         .route("/metrics/timeseries", get(metrics_timeseries))
+        .route("/wallet-risk/{address}", get(wallet_risk))
         .with_state(state.clone());
 
     let app = Router::new()

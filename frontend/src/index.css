@@ -90,6 +90,7 @@ footer{border-top:1px solid var(--line);margin-top:60px;padding:28px 0 44px;colo
 .srctag.calc{color:#fcd34d;border-color:#57400c;background:#2b2005}
 .srctag.engine{color:#c4b5fd;border-color:#3b2a63;background:#1c1433}
 .srctag.estimate{color:#fda4af;border-color:#5b1d2d;background:#2b0d16}
+.srctag.webacy{color:#67e8f9;border-color:#164e63;background:#082f3a}
 th .srctag{margin-left:4px}
 .page{padding-top:44px;padding-bottom:8px}
 .page-title{font-size:clamp(26px,4vw,38px);margin:10px 0 4px}

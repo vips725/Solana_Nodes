@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Card, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
 import { Input, Select } from '../components/ui/input'
-import { fmt, sol, short, loadValidators, SourceTag } from '../shared'
+import { fmt, sol, short, loadValidators, SourceTag, WalletRiskBadge } from '../shared'
 
 const RPC = 'https://api.mainnet-beta.solana.com'
 const STAKE_PROGRAM = 'Stake11111111111111111111111111111111111111'
@@ -74,6 +74,7 @@ export default function Staker() {
   const [balance, setBalance] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [checkedWallet, setCheckedWallet] = useState('')
   // Simulator state (no wallet needed)
   const [simIdentity, setSimIdentity] = useState('')
   const [simSol, setSimSol] = useState('10')
@@ -101,6 +102,7 @@ export default function Staker() {
       ])
       setStakes(found)
       setBalance(bal?.value ?? null)
+      setCheckedWallet(addr)
     } catch (e) {
       setError('Could not read stake accounts from mainnet RPC: ' + e.message)
     } finally { setBusy(false) }
@@ -154,6 +156,7 @@ export default function Staker() {
           Connect wallet (read-only)</button>
       </div>
       {error && <p className="mut" style={{ marginTop: 12 }}>{error}</p>}
+      {checkedWallet && <WalletRiskBadge address={checkedWallet} label="Your wallet risk" />}
       {!d && <p className="mut" style={{ marginTop: 12 }}>Loading live validator grades…</p>}
 
       {stakes && stakes.length === 0 && <p className="mut" style={{ marginTop: 14 }}>
