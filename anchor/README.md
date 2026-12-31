@@ -12,21 +12,18 @@ write-once. Anyone can fetch the payload from the public API, recompute the
 hash in their browser (the dashboard's Attestation page does exactly this),
 and compare it with the on-chain account.
 
-- Program ID (devnet): `6j1Jy1fugnuwJzafhVu7JGjhsC5CquDCv8zYF2H8sEHe`
+- Program ID (devnet): `C3JWsHHVLGDrXG8JTbQRVpLa85LKQrrFzH1KMqcZKzYN`
 - Instruction: `record_attestation(validator_identity, vote_account, score_bps, slot, activated_stake_lamports, commission, stake_at_risk_lamports, payload, snapshot_hash)`
 - Event: `AttestationRecorded`
 
-## Status — honest label
+## Status — LIVE on devnet (2026-12-31)
 
-The program source is in this repo and BPF-builds with `cargo build-sbf`.
-**Devnet deployment is pending**: the deploy authority wallet needs devnet
-SOL and the public faucet was rate-limiting this environment when the program
-was added (2026-12-30). Until a deployment transaction exists, the live
-dashboard labels this layer "Anchor program ready · devnet deploy pending"
-and the verifiable proof shown is the SHA-256 snapshot hash itself — no
-on-chain attestation is claimed before it exists.
+- Deploy tx: `24zTL83JDujL8zEGmw4dyqa935vEGM9oTCUdSBU4fexXSiGxB4Biv5Li4Es8eeYC2Po6DXBajgQTriwJyQkFKA7S` — https://explorer.solana.com/tx/24zTL83JDujL8zEGmw4dyqa935vEGM9oTCUdSBU4fexXSiGxB4Biv5Li4Es8eeYC2Po6DXBajgQTriwJyQkFKA7S?cluster=devnet
+- First attestation tx: `4EySpgqfWcaiXphMnmxQm9TrZHGKgQqStX1cLUGLrtibtD2xCUQioJXSsqmdEw7J2GYxe8wTgF91yFejPA6s1jp2` — https://explorer.solana.com/tx/4EySpgqfWcaiXphMnmxQm9TrZHGKgQqStX1cLUGLrtibtD2xCUQioJXSsqmdEw7J2GYxe8wTgF91yFejPA6s1jp2?cluster=devnet
+- First attestation PDA: `ABVaKfYpkb8TcauA3p3PveYSbu5HXeNLfGDuG4vTQajr` (validator `3psxMyr7rQzywVp1MXKd1XFmFz33NjydzCoJx9t2sMQW`, score 100.00, slot 488102203)
+- Record more snapshots with `scripts/record_attestation.py` (needs `solders`, authority keypair path via env `ATTESTATION_AUTHORITY_KEYPAIR`).
 
-## Build & deploy (once the wallet has devnet SOL)
+## Build & deploy
 
 ```bash
 solana config set --url devnet

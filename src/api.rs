@@ -193,10 +193,9 @@ async fn validators_explain(
 }
 
 /// Anchor attestation program (devnet). Source: anchor/ in the repo.
-/// Deployment status is reported honestly: until a deployment transaction
-/// exists the status stays "pending-devnet" and no on-chain attestation
-/// is claimed — the verifiable proof is the SHA-256 snapshot itself.
-pub const ANCHOR_PROGRAM_ID: &str = "6j1Jy1fugnuwJzafhVu7JGjhsC5CquDCv8zYF2H8sEHe";
+/// Deployed on devnet 2026-12-31. Deploy tx: 24zTL83JDujL8zEGmw4dyqa935vEGM9oTCUdSBU4fexXSiGxB4Biv5Li4Es8eeYC2Po6DXBajgQTriwJyQkFKA7S
+/// First attestation tx: 4EySpgqfWcaiXphMnmxQm9TrZHGKgQqStX1cLUGLrtibtD2xCUQioJXSsqmdEw7J2GYxe8wTgF91yFejPA6s1jp2 (PDA ABVaKfYpkb8TcauA3p3PveYSbu5HXeNLfGDuG4vTQajr).
+pub const ANCHOR_PROGRAM_ID: &str = "C3JWsHHVLGDrXG8JTbQRVpLa85LKQrrFzH1KMqcZKzYN";
 
 /// One validator's attestation snapshot: canonical payload, its SHA-256,
 /// and the exact fields the Anchor `record_attestation` instruction anchors.
@@ -226,7 +225,10 @@ async fn validator_attestation(
                 "anchor": {
                     "program_id": ANCHOR_PROGRAM_ID,
                     "cluster": "devnet",
-                    "deployment_status": "pending-devnet",
+                    "deployment_status": "live-devnet",
+                    "deploy_tx": "24zTL83JDujL8zEGmw4dyqa935vEGM9oTCUdSBU4fexXSiGxB4Biv5Li4Es8eeYC2Po6DXBajgQTriwJyQkFKA7S",
+                    "first_attestation_tx": "4EySpgqfWcaiXphMnmxQm9TrZHGKgQqStX1cLUGLrtibtD2xCUQioJXSsqmdEw7J2GYxe8wTgF91yFejPA6s1jp2",
+                    "first_attestation_pda": "ABVaKfYpkb8TcauA3p3PveYSbu5HXeNLfGDuG4vTQajr",
                     "instruction": "record_attestation",
                     "pda_seeds": ["attestation", "validator_identity", "slot_le_bytes"],
                     "fields": {
@@ -238,7 +240,7 @@ async fn validator_attestation(
                         "commission": field(6).parse::<u64>().unwrap_or(0),
                         "stake_at_risk_lamports": e.stake_at_risk_lamports,
                     },
-                    "note": "Program source is in the repo (anchor/) and BPF-builds; devnet deployment pending faucet SOL. No on-chain attestation is claimed until a deployment tx exists."
+                    "note": "Program is live on Solana devnet; first attestation recorded and finalized. Verify on Solana Explorer with cluster=devnet."
                 },
                 "data_sources": {
                     "stake_commission_slot": "real RPC",

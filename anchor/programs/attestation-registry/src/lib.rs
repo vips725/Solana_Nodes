@@ -13,7 +13,7 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::hash::hash;
 
-declare_id!("6j1Jy1fugnuwJzafhVu7JGjhsC5CquDCv8zYF2H8sEHe");
+declare_id!("C3JWsHHVLGDrXG8JTbQRVpLa85LKQrrFzH1KMqcZKzYN");
 
 #[program]
 pub mod attestation_registry {

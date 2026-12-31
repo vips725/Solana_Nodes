@@ -3,20 +3,22 @@
 // Every score snapshot has a canonical payload + SHA-256 hash. This page
 // recomputes the hash IN YOUR BROWSER (WebCrypto) and compares it with the
 // hash our API published — you do not have to trust our server.
-// The Anchor program in the repo (anchor/) anchors the same hash on-chain
-// in a PDA per (validator, slot); devnet deployment status is labelled
-// honestly below — nothing on-chain is claimed before a tx exists.
+// The Anchor program (anchor/) anchors the same hash on-chain in a PDA
+// per (validator, slot); it is live on devnet with verified txs below.
 import { useEffect, useMemo, useState } from 'react'
 import { Card, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
 import { Input, Select } from '../components/ui/input'
 import { fmt, sol, short, loadValidators, SourceTag } from '../shared'
 
-export const ANCHOR_PROGRAM_ID = '6j1Jy1fugnuwJzafhVu7JGjhsC5CquDCv8zYF2H8sEHe'
-// Honest status: program source is in the repo and BPF-builds; the devnet
-// deploy waits on faucet SOL for the authority wallet. Flip this to the
-// deployment signature + explorer URL only when a real tx exists.
-export const ANCHOR_DEPLOY = { status: 'pending-devnet', tx: null }
+export const ANCHOR_PROGRAM_ID = 'C3JWsHHVLGDrXG8JTbQRVpLa85LKQrrFzH1KMqcZKzYN'
+// Live on devnet since 2026-12-31 (verified finalized txs below).
+export const ANCHOR_DEPLOY = {
+  status: 'live-devnet',
+  deployTx: '24zTL83JDujL8zEGmw4dyqa935vEGM9oTCUdSBU4fexXSiGxB4Biv5Li4Es8eeYC2Po6DXBajgQTriwJyQkFKA7S',
+  attestationTx: '4EySpgqfWcaiXphMnmxQm9TrZHGKgQqStX1cLUGLrtibtD2xCUQioJXSsqmdEw7J2GYxe8wTgF91yFejPA6s1jp2',
+  attestationPda: 'ABVaKfYpkb8TcauA3p3PveYSbu5HXeNLfGDuG4vTQajr',
+}
 
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -87,11 +89,12 @@ export default function Attestation() {
 
     <div className="notice" style={{ marginTop: 18 }}>
       <b>Anchor status — honest label.</b>{' '}
-      Program <span className="id breakall">{ANCHOR_PROGRAM_ID}</span> source is in the repo
-      (<a href="https://github.com/vips725/Solana_Nodes/tree/main/anchor" target="_blank" rel="noopener">anchor/</a>)
-      and BPF-builds; <b>devnet deployment is pending</b> (deploy wallet waiting on faucet SOL).
-      Until a deployment transaction exists, the verifiable proof is the SHA-256 snapshot
-      below — we do not claim an on-chain attestation before it exists. <SourceTag kind="engine" />
+      Program <span className="id breakall">{ANCHOR_PROGRAM_ID}</span> is <b>live on Solana devnet</b>.{' '}
+      <a href={`https://explorer.solana.com/tx/${ANCHOR_DEPLOY.deployTx}?cluster=devnet`} target="_blank" rel="noopener">Deploy tx ↗</a>{' · '}
+      <a href={`https://explorer.solana.com/tx/${ANCHOR_DEPLOY.attestationTx}?cluster=devnet`} target="_blank" rel="noopener">First attestation tx ↗</a>{' · '}
+      <a href={`https://explorer.solana.com/address/${ANCHOR_DEPLOY.attestationPda}?cluster=devnet`} target="_blank" rel="noopener">Attestation PDA ↗</a>{' · '}
+      <a href="https://github.com/vips725/Solana_Nodes/tree/main/anchor" target="_blank" rel="noopener">Source (anchor/) ↗</a>
+      {' '}The SHA-256 check below lets you verify any snapshot in your browser. <SourceTag kind="rpc" />
     </div>
 
     {!d && !err && <p className="state">Loading live snapshots…</p>}
